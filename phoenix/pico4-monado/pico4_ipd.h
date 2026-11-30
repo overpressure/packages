@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: BSL-1.0
 /*!
  * @file
- * @brief  Read the PICO 4 lens separation (IPD) from the GD32 MCU.
+ * @brief  Lens separation (IPD) and panel brightness on the PICO 4's GD32 MCU.
  *
- * The MCU on the UART behind /dev/ttyHS1 moves the lenses, drives the panel
- * backlight and runs the fan. IPD and brightness transactions share the same
- * exclusive flock() with pico4-fan.
+ * Hold an exclusive flock() for each request and reply. pico4-fan uses the same UART.
  *
  * @ingroup drv_pico4
  */
@@ -23,7 +21,6 @@ extern "C" {
 
 #define PICO4_IPD_DEVICE "/dev/ttyHS1"
 
-//! Lens position request: A0 08 00 00 00, XOR checksum.
 extern const uint8_t pico4_ipd_get_position[6];
 
 /*!
@@ -41,7 +38,7 @@ pico4_ipd_parse_position(const uint8_t *reply, size_t size, double *out_ipd_m);
 int
 pico4_ipd_read(const char *device, double *out_ipd_m);
 
-//! The dashboard's usable backlight range. Zero is reserved for screen-off.
+//! Lower levels can be too dim to see the dashboard. Level 0 turns the backlight off.
 #define PICO4_MIN_BRIGHTNESS 30
 
 //! Get the GD32 backlight level, 0..100. Returns zero on success or a negative errno.

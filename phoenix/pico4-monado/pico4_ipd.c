@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 /*!
  * @file
- * @brief  Read lens separation and control the panel backlight from the GD32 MCU (see pico4_ipd.h).
+ * @brief  UART transactions for PICO 4 lens separation and panel brightness.
  * @ingroup drv_pico4
  */
 

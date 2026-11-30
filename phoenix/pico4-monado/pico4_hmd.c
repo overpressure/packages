@@ -217,7 +217,7 @@ struct pico4_hmd
 	//! Lens separation read from the IPD MCU, metres.
 	double ipd_m; //!< Written by the IPD thread, read with relaxed atomics.
 	struct os_thread_helper ipd_oth;
-	int initial_brightness; //!< -1 if the MCU or its worker is unavailable.
+	int initial_brightness;
 	int target_brightness;  //!< Zero until a runtime requests a level.
 	bool in_standby;
 
@@ -775,8 +775,7 @@ station_thread(void *ptr)
 	return NULL;
 }
 
-// The fan may wake the GD32 at its firmware level. Check the actual brightness periodically
-// and after standby, even when SteamVR's setting has stayed the same.
+// pico4-fan can reset the backlight to 63 when it wakes the GD32. Recheck even if the target is unchanged.
 static void
 update_brightness(struct pico4_hmd *h, int *applied, bool verify)
 {

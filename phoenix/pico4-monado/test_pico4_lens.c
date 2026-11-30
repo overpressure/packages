@@ -1,10 +1,7 @@
 // Copyright 2026, overpressure contributors.
 // SPDX-License-Identifier: BSL-1.0
 /*
- * Unit test of the lens model and the IPD reply parser, with synthetic values
- * (no device data): file parsing, the polynomial, chromatic aberration, the
- * fitted radius, the field of view, the MCU requests the driver sends and
- * the port lock it shares with pico4-fan.
+ * Tests for the lens model and the GD32 lens and backlight commands, using synthetic data.
  */
 
 #include "pico4_ipd.h"
@@ -125,7 +122,6 @@ static const char *sdk_other_eqn =
     "{\"keyName\": \"sdk_lens_distortionMode\", \"keyValue\": \"1\"}]}";
 #undef SDK_COEFFICIENT
 
-// A pseudo-terminal with a GD32 peer: check all six request bytes and return the wire reply.
 static void
 brightness_exchange(bool write_level, const uint8_t request[6], const uint8_t *reply, size_t size, int expected)
 {
@@ -135,7 +131,7 @@ brightness_exchange(bool write_level, const uint8_t request[6], const uint8_t *r
 		return;
 	}
 	char *device = ptsname(master);
-	int slave = open(device, O_RDWR | O_NOCTTY); // Hold the PTY open until the transaction ends.
+	int slave = open(device, O_RDWR | O_NOCTTY); // Keep the master from reporting a hangup before the driver opens the slave.
 	pid_t peer = fork();
 	if (peer == 0) {
 		struct pollfd pfd = {.fd = master, .events = POLLIN};
@@ -323,7 +319,6 @@ main(void)
 	EXPECT(NEAR(l, -atan(0.023 / 0.025)) && NEAR(r, atan(0.023 / 0.025)));
 	EXPECT(NEAR(u, atan(0.023 / 0.025)) && NEAR(d, -atan(0.023 / 0.025)));
 
-	// IPD request: A0 08 00 00 00 with its XOR checksum.
 	EXPECT(pico4_ipd_get_position[0] == 0xA0 && pico4_ipd_get_position[1] == 0x08 &&
 	       pico4_ipd_get_position[5] == 0xA8);
 	// Reply: 79, position 6350 (63.50 mm) and ADC 1800 in either order, XOR checksum.
