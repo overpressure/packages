@@ -217,6 +217,9 @@ struct pico4_hmd
 	//! Lens separation read from the IPD MCU, metres.
 	double ipd_m; //!< Written by the IPD thread, read with relaxed atomics.
 	struct os_thread_helper ipd_oth;
+	int initial_brightness; //!< -1 if the MCU or its worker is unavailable.
+	int target_brightness;  //!< Zero until a runtime requests a level.
+	bool in_standby;
 
 	//! The newest gyro sample's time: the 3DoF filter needs each one later than the last.
 	int64_t last_gyro_ns;
@@ -772,6 +775,28 @@ station_thread(void *ptr)
 	return NULL;
 }
 
+// The fan may wake the GD32 at its firmware level. Check the actual brightness periodically
+// and after standby, even when SteamVR's setting has stayed the same.
+static void
+update_brightness(struct pico4_hmd *h, int *applied, bool verify)
+{
+	int target = __atomic_load_n(&h->target_brightness, __ATOMIC_RELAXED);
+	if (target == 0 || __atomic_load_n(&h->in_standby, __ATOMIC_ACQUIRE)) {
+		*applied = -1;
+		return;
+	}
+	if (verify || *applied < 0) {
+		if (pico4_brightness_read(PICO4_IPD_DEVICE, applied) != 0) {
+			*applied = -1;
+			return;
+		}
+	}
+	if (*applied != target && !__atomic_load_n(&h->in_standby, __ATOMIC_ACQUIRE) &&
+	    pico4_brightness_write(PICO4_IPD_DEVICE, target) == 0) {
+		*applied = target;
+	}
+}
+
 /*!
  * The lens separation while the session runs: pico4-lens moves the lenses. A move ends within
  * 0.05 mm of its target and readings jitter by 0.02 mm, so only a real move counts.
@@ -781,16 +806,24 @@ ipd_thread(void *ptr)
 {
 	struct pico4_hmd *h = (struct pico4_hmd *)ptr;
 
+	int applied = -1;
+	uint64_t next_poll = 0;
 	os_thread_helper_name(&h->ipd_oth, "PICO 4 lenses");
 	os_thread_helper_lock(&h->ipd_oth);
 	while (os_thread_helper_is_running_locked(&h->ipd_oth)) {
 		os_thread_helper_unlock(&h->ipd_oth);
-		os_nanosleep(U_TIME_1S_IN_NS);
-		double now, known;
-		__atomic_load(&h->ipd_m, &known, __ATOMIC_RELAXED);
-		if (pico4_ipd_read(PICO4_IPD_DEVICE, &now) == 0 && fabs(now - known) > 0.0002) {
-			__atomic_store(&h->ipd_m, &now, __ATOMIC_RELAXED);
-			P4_INFO(h, "IPD %.2f mm", now * 1000);
+		os_nanosleep(100 * U_TIME_1MS_IN_NS);
+		uint64_t ns = os_monotonic_get_ns();
+		bool poll = ns >= next_poll;
+		update_brightness(h, &applied, poll);
+		if (poll) {
+			next_poll = ns + U_TIME_1S_IN_NS;
+			double now, known;
+			__atomic_load(&h->ipd_m, &known, __ATOMIC_RELAXED);
+			if (pico4_ipd_read(PICO4_IPD_DEVICE, &now) == 0 && fabs(now - known) > 0.0002) {
+				__atomic_store(&h->ipd_m, &now, __ATOMIC_RELAXED);
+				P4_INFO(h, "IPD %.2f mm", now * 1000);
+			}
 		}
 		os_thread_helper_lock(&h->ipd_oth);
 	}
@@ -1374,11 +1407,16 @@ pico4_hmd_create(void)
 		P4_INFO(h, "No IPD from the MCU (%s), using the runtime default", strerror(-ipd_ret));
 	} else {
 		P4_INFO(h, "IPD %.2f mm", h->ipd_m * 1000);
-		if (os_thread_helper_init(&h->ipd_oth) != 0 || os_thread_helper_start(&h->ipd_oth, ipd_thread, h) != 0) {
-			P4_WARN(h, "The IPD stays as it is for this session");
-		}
 	}
 	set_backlight(h, true); // A session that ended in standby without closing.
+	h->initial_brightness = -1;
+	pico4_brightness_read(PICO4_IPD_DEVICE, &h->initial_brightness);
+	if (ipd_ret == 0 || h->initial_brightness >= 0) {
+		if (os_thread_helper_init(&h->ipd_oth) != 0 || os_thread_helper_start(&h->ipd_oth, ipd_thread, h) != 0) {
+			h->initial_brightness = -1;
+			P4_WARN(h, "Cannot monitor the lens separation or adjust the backlight");
+		}
+	}
 	if (os_thread_helper_init(&h->oth) != 0 || !setup_display(h)) {
 		P4_ERROR(h, "Failed to set up the device");
 		goto fail;
@@ -1721,11 +1759,33 @@ pico4_hmd_ipd(struct xrt_device *xdev, float *out_ipd_m)
 	return ipd_m > 0;
 }
 
+int
+pico4_hmd_initial_brightness(struct xrt_device *xdev)
+{
+	if (xdev == NULL || xdev->get_tracked_pose != pico4_hmd_get_tracked_pose) {
+		return -1;
+	}
+	return pico4_hmd(xdev)->initial_brightness;
+}
+
+void
+pico4_hmd_set_brightness(struct xrt_device *xdev, int level)
+{
+	if (pico4_hmd_initial_brightness(xdev) >= 0 && level >= PICO4_MIN_BRIGHTNESS && level <= 100) {
+		__atomic_store_n(&pico4_hmd(xdev)->target_brightness, level, __ATOMIC_RELAXED);
+	}
+}
+
 void
 pico4_hmd_standby(struct xrt_device *xdev, bool standby)
 {
 	if (xdev != NULL && xdev->get_tracked_pose == pico4_hmd_get_tracked_pose) {
-		set_backlight(pico4_hmd(xdev), !standby);
+		struct pico4_hmd *h = pico4_hmd(xdev);
+		if (standby) {
+			__atomic_store_n(&h->in_standby, true, __ATOMIC_RELEASE);
+		}
+		set_backlight(h, !standby);
+		__atomic_store_n(&h->in_standby, standby, __ATOMIC_RELEASE);
 	}
 }
 

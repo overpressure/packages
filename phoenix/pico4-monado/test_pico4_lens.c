@@ -3,7 +3,7 @@
 /*
  * Unit test of the lens model and the IPD reply parser, with synthetic values
  * (no device data): file parsing, the polynomial, chromatic aberration, the
- * fitted radius, the field of view, the only MCU request the driver sends and
+ * fitted radius, the field of view, the MCU requests the driver sends and
  * the port lock it shares with pico4-fan.
  */
 
@@ -11,6 +11,9 @@
 #include "pico4_lens.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/wait.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -121,6 +124,37 @@ static const char *sdk_other_eqn =
     SDK_COEFFICIENT(9, "0") SDK_COEFFICIENT(10, "0")
     "{\"keyName\": \"sdk_lens_distortionMode\", \"keyValue\": \"1\"}]}";
 #undef SDK_COEFFICIENT
+
+// A pseudo-terminal with a GD32 peer: check all six request bytes and return the wire reply.
+static void
+brightness_exchange(bool write_level, const uint8_t request[6], const uint8_t *reply, size_t size, int expected)
+{
+	int master = posix_openpt(O_RDWR | O_NOCTTY);
+	if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+		EXPECT(false);
+		return;
+	}
+	char *device = ptsname(master);
+	int slave = open(device, O_RDWR | O_NOCTTY); // Hold the PTY open until the transaction ends.
+	pid_t peer = fork();
+	if (peer == 0) {
+		struct pollfd pfd = {.fd = master, .events = POLLIN};
+		uint8_t received[6];
+		bool ok = poll(&pfd, 1, 2000) == 1 && read(master, received, 6) == 6 &&
+		          memcmp(received, request, 6) == 0 && write(master, reply, size) == (ssize_t)size;
+		_exit(ok ? 0 : 1);
+	}
+	int level = -1;
+	int ret = write_level ? pico4_brightness_write(device, request[3]) : pico4_brightness_read(device, &level);
+	EXPECT(ret == expected);
+	if (!write_level) {
+		EXPECT(level == (expected == 0 ? reply[1] : -1));
+	}
+	int status = 0;
+	EXPECT(peer > 0 && waitpid(peer, &status, 0) == peer && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	close(master);
+	close(slave);
+}
 
 int
 main(void)
@@ -289,7 +323,7 @@ main(void)
 	EXPECT(NEAR(l, -atan(0.023 / 0.025)) && NEAR(r, atan(0.023 / 0.025)));
 	EXPECT(NEAR(u, atan(0.023 / 0.025)) && NEAR(d, -atan(0.023 / 0.025)));
 
-	// The only MCU request: A0 08 00 00 00 with its XOR checksum.
+	// IPD request: A0 08 00 00 00 with its XOR checksum.
 	EXPECT(pico4_ipd_get_position[0] == 0xA0 && pico4_ipd_get_position[1] == 0x08 &&
 	       pico4_ipd_get_position[5] == 0xA8);
 	// Reply: 79, position 6350 (63.50 mm) and ADC 1800 in either order, XOR checksum.
@@ -306,6 +340,14 @@ main(void)
 	EXPECT(pico4_ipd_parse_position(swapped, sizeof(swapped), &ipd) && NEAR(ipd, 0.0635));
 	reply[5] ^= 1;
 	EXPECT(!pico4_ipd_parse_position(reply, sizeof(reply), &ipd));
+
+	const uint8_t get[] = {0xa0, 6, 0, 0, 0, 0xa6}, set[] = {0xa0, 5, 0, 30, 0, 0xbb};
+	uint8_t backlight[] = {0x79, 63, 0, 0x46};
+	brightness_exchange(false, get, backlight, 4, 0);
+	brightness_exchange(true, set, backlight, 1, 0);
+	backlight[3] ^= 1;
+	brightness_exchange(false, get, backlight, 4, -EPROTO);
+	EXPECT(pico4_brightness_write("", 29) == -EINVAL && pico4_brightness_write("", 101) == -EINVAL);
 
 	// The port lock shared with pico4-fan: while another descriptor holds it, the read
 	// gives up after a second; once it is free the read goes on (and a plain file then

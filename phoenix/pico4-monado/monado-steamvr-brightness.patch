@@ -1,0 +1,96 @@
+diff --git a/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp b/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
+index 2d07b82..1d4ccaa 100644
+--- a/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
++++ b/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
+@@ -83,6 +83,10 @@ pico4_hmd_detect_floor(struct xrt_device *xdev) __attribute__((weak));
+ // The lens separation, which the motor can change during a session, and SteamVR's standby.
+ extern "C" bool
+ pico4_hmd_ipd(struct xrt_device *xdev, float *out_ipd_m) __attribute__((weak));
++extern "C" int
++pico4_hmd_initial_brightness(struct xrt_device *xdev) __attribute__((weak));
++extern "C" void
++pico4_hmd_set_brightness(struct xrt_device *xdev, int level) __attribute__((weak));
+ extern "C" void
+ pico4_hmd_standby(struct xrt_device *xdev, bool standby) __attribute__((weak));
+ extern "C" bool
+@@ -1255,6 +1259,7 @@ public:
+ 	virtual void DebugRequest(const char *pchRequest, char *pchResponseBuffer, uint32_t unResponseBufferSize);
+ 	virtual vr::DriverPose_t GetPose();
+ 
++	void UpdateBrightness();
+ 	// IVRDisplayComponent
+ 	virtual void GetWindowBounds(int32_t *pnX, int32_t *pnY, uint32_t *pnWidth, uint32_t *pnHeight);
+ 	virtual bool IsDisplayOnDesktop();
+@@ -1278,6 +1283,7 @@ private:
+ 	float m_flSecondsFromVsyncToPhotons = -1;
+ 	float m_flDisplayFrequency = -1;
+ 	float m_flIPD = -1;
++	bool m_hasBrightness = false;
+ 
+ 	struct xrt_fov m_fovs[2];
+ 	struct xrt_pose m_view_pose[2];
+@@ -2118,6 +2124,27 @@ CDeviceDriver_Monado::Camera()
+ 	return m_camera;
+ }
+ 
++// The SteamVR dashboard stores (UI percentage / 100)^2.2 in steamvr.analogGain.
++static constexpr float kMinBrightness = 0.30f;
++static constexpr float kBrightnessGamma = 2.2f;
++
++static bool
++read_brightness_gain(float *gain)
++{
++	vr::EVRSettingsError error;
++	*gain = vr::VRSettings()->GetFloat(vr::k_pch_SteamVR_Section, "analogGain", &error);
++	return error == vr::VRSettingsError_None && *gain >= powf(kMinBrightness, kBrightnessGamma) - 0.000001f && *gain <= 1.f;
++}
++
++void
++CDeviceDriver_Monado::UpdateBrightness()
++{
++	float gain;
++	if (m_hasBrightness && read_brightness_gain(&gain)) {
++		pico4_hmd_set_brightness(m_xdev, (int)lroundf(100.f * powf(gain, 1.f / kBrightnessGamma)));
++	}
++}
++
+ vr::EVRInitError
+ CDeviceDriver_Monado::Activate(vr::TrackedDeviceIndex_t unObjectId)
+ {
+@@ -2128,6 +2155,24 @@ CDeviceDriver_Monado::Activate(vr::TrackedDeviceIndex_t unObjectId)
+ 	// clang-format off
+ 
+ 	m_ulPropertyContainer = vr::VRProperties()->TrackedDeviceToPropertyContainer(unObjectId);
++	int level = pico4_hmd_initial_brightness != NULL ? pico4_hmd_initial_brightness(m_xdev) : -1;
++	m_hasBrightness = level >= 0 && pico4_hmd_set_brightness != NULL;
++	if (m_hasBrightness) {
++		float gain;
++		if (!read_brightness_gain(&gain)) {
++			// The runtime's default gain is outside this display's range.
++			level = level >= 30 ? level : 63;
++			gain = powf(level / 100.f, kBrightnessGamma);
++			vr::VRSettings()->SetFloat(vr::k_pch_SteamVR_Section, "analogGain", gain);
++		}
++		pico4_hmd_set_brightness(m_xdev, (int)lroundf(100.f * powf(gain, 1.f / kBrightnessGamma)));
++		auto *props = vr::VRProperties();
++		props->SetFloatProperty(m_ulPropertyContainer, vr::Prop_DisplayMinAnalogGain_Float, powf(kMinBrightness, kBrightnessGamma));
++		props->SetFloatProperty(m_ulPropertyContainer, vr::Prop_DisplayMaxAnalogGain_Float, 1.f);
++		// Prop_DisplayMinUIAnalogGain_Float, added after the bundled OpenVR header.
++		props->SetFloatProperty(m_ulPropertyContainer, static_cast<vr::ETrackedDeviceProperty>(2098), kMinBrightness);
++		props->SetBoolProperty(m_ulPropertyContainer, vr::Prop_DisplaySupportsAnalogGain_Bool, true);
++	}
+ 	//! @todo: proper serial and model number
+ 
+ 	vr::VRProperties()->SetInt32Property(m_ulPropertyContainer, vr::Prop_DeviceClass_Int32, vr::TrackedDeviceClass_HMD);
+@@ -2673,6 +2718,11 @@ CServerDriver_Monado::RunFrame()
+ 			ovrd_log("Device interaction started %d\n", event.trackedDeviceIndex);
+ 			break;
+ 		case vr::VREvent_IpdChanged: ovrd_log("ipd changed to %fm\n", event.data.ipd.ipdMeters); break;
++		case vr::VREvent_SteamVRSectionSettingChanged:
++			if (m_MonadoDeviceDriver != NULL) {
++				m_MonadoDeviceDriver->UpdateBrightness();
++			}
++			break;
+ 		case vr::VREvent_EnterStandbyMode:
+ 		case vr::VREvent_LeaveStandbyMode:
+ 			if (pico4_hmd_standby != NULL && m_xhmd != NULL) {

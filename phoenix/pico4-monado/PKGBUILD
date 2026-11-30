@@ -19,7 +19,7 @@
 # overlays (Overpressure Settings' dashboard tab, the first-run setup).
 pkgname=pico4-monado
 pkgver=25.1.0
-pkgrel=24
+pkgrel=25
 arch=(aarch64)
 url="https://monado.freedesktop.org"
 license=(BSL-1.0)
@@ -35,7 +35,7 @@ source=("monado::git+https://gitlab.freedesktop.org/monado/monado.git#commit=$_c
         monado-slam-prediction.patch monado-steamvr-battery.patch monado-vk-mutex-init-failure.patch
         monado-steamvr-presence.patch monado-steamvr-camera.patch monado-steamvr-room.patch
         monado-steamvr-pico-controller.patch monado-steamvr-roomview-mesh.patch monado-steamvr-floor.patch
-        monado-steamvr-frame-rates.patch monado-steamvr-lenses-standby.patch
+        monado-steamvr-frame-rates.patch monado-steamvr-lenses-standby.patch monado-steamvr-brightness.patch
         pico4_interface.h pico4_hmd.c pico4_ssc.h pico4_ssc.c test_pico4_ssc.c
         pico4_lens.h pico4_lens.c pico4_ipd.h pico4_ipd.c test_pico4_lens.c
         pico4_cam.h pico4_cam.c pico4_station.h pico4_station.c pico4_tcam.h pico4_tcam.c
@@ -71,16 +71,17 @@ sha256sums=(SKIP
             '41be8ce4a88a79a8f2b98cb82a8a4bcc4693890410acc1e9776bd16d347310f9'
             '079215437455bb24dabf36ca8598a43e69b25b7fbb20caebf8850fd7d137dc4e'
             '4ea7235b043e92d3ccb9a21277868a7afb2d8963a03d93a1623de8681a136ac6'
-            'e712b477138e19966b8a4ba62758c096be2979664c7d97f40c1a1c91feeb5b8b'
-            '7b45549338fbf50e7db10762b105108382c1aa6644cf27b0a763a0db79b935a3'
+            '48f9760ee10780cc29aee6f5fa0862d1f5b1b9d3257cec0da231c05022ba43ce'
+            '90e9836e6a487cc1aefa62432f16db6c22943e7ed1b14a3817e28b3c7bf5adaa'
+            'e8230e2fd03ad77c796bd7dcea0cc85ffb9a6e887456f0f605983459eb6b62bc'
             '44160658b28ea1bb24c6c2fc9f378fba14ffe6b1ae4ae2e8b9cbbb44c5ce96ac'
             '5a5317c24d19d91ac502707d6fa8e391d4ba7e1c93875bc8b4f77f14bb84a712'
             '3d3a356292827bde4644810731386f366e4f2afa029ee36fec9ecc1db4692363'
             '38f67d51128d14b8d8600b64d90a500b84c3d8650b7bc7a81579105f3cc998de'
             'f50a147b36ef42f58ee25e47e21f2a2665a4bebc54dcaae54dbc2412d0879ab8'
-            'e80568bc5a6f6b0def8c80f5ad8facb8569bd92759c6c540cfb9751f28b52195'
-            '5862557f9d2abfc932e4532741a8bcf5f58dc2c431a0d89805fa81461368880d'
-            '42d4a1ec923f5a32b93847370cf2c63e9b07a5d68d51c8a2e5214d995d51c1a0'
+            'ac40b4f6c4a6ca12d2ebf870ad20f31076e5d0b1c61f49e3f535b3986022a84f'
+            'f52d2669f6b5d9cdc2feddece8b6018bf51ed56f657cd2ee489b5ab48fae4e26'
+            '52edf1e445759dec6a92aa2ff8c13452402e5181c14ff781f818c573556328d1'
             '787136e02024254b355d1aae427799c206456307040ecc29d543962179364a96'
             '732a6738b8e89063d247c820f0fdf6de7be2b2b9435e751886450474ffa7a2d0'
             'c6f9b33382bc9abb75942be3588072cb8acc1944116e3f3406bd9dce8565ff48'
@@ -180,6 +181,7 @@ prepare() {
   patch -d monado -p1 < monado-steamvr-frame-rates.patch
   # The eye positions follow the lens motor, the backlight follows SteamVR's standby.
   patch -d monado -p1 < monado-steamvr-lenses-standby.patch
+  patch -d monado -p1 < monado-steamvr-brightness.patch
 }
 
 build() {

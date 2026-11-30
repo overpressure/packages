@@ -121,6 +121,14 @@ pico4_hmd_detect_floor(struct xrt_device *xdev);
 bool
 pico4_hmd_ipd(struct xrt_device *xdev, float *out_ipd_m);
 
+//! Hardware backlight level at startup, or -1 if the driver cannot adjust it.
+int
+pico4_hmd_initial_brightness(struct xrt_device *xdev);
+
+//! Queue the user's backlight level for the MCU worker.
+void
+pico4_hmd_set_brightness(struct xrt_device *xdev, int level);
+
 /*!
  * SteamVR's standby: nobody wears the headset. Its compositor keeps the panels on with black
  * frames and holds the display, so the backlight goes off here.

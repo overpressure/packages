@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 /*!
  * @file
- * @brief  Read the PICO 4 lens separation from the GD32 MCU (see pico4_ipd.h).
+ * @brief  Read lens separation and control the panel backlight from the GD32 MCU (see pico4_ipd.h).
  * @ingroup drv_pico4
  */
 
@@ -41,8 +41,8 @@ pico4_ipd_parse_position(const uint8_t *reply, size_t size, double *out_ipd_m)
 	return false;
 }
 
-int
-pico4_ipd_read(const char *device, double *out_ipd_m)
+static int
+transact(const char *device, const uint8_t request[6], uint8_t *reply, size_t length)
 {
 	int fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) {
@@ -75,18 +75,17 @@ pico4_ipd_read(const char *device, double *out_ipd_m)
 		goto out;
 	}
 	tcflush(fd, TCIOFLUSH);
-	if (write(fd, pico4_ipd_get_position, sizeof(pico4_ipd_get_position)) != sizeof(pico4_ipd_get_position)) {
+	if (write(fd, request, 6) != 6) {
 		ret = -EIO;
 		goto out;
 	}
 
-	uint8_t reply[16];
 	size_t n = 0;
 	ret = -ETIMEDOUT;
 	for (int i = 0; i < 200 && ret == -ETIMEDOUT; i++) {
 		const struct timespec ms = {0, 1000 * 1000};
 		nanosleep(&ms, NULL);
-		ssize_t r = read(fd, reply + n, sizeof(reply) - n);
+		ssize_t r = read(fd, reply + n, length - n);
 		if (r > 0) {
 			n += (size_t)r;
 		}
@@ -94,11 +93,49 @@ pico4_ipd_read(const char *device, double *out_ipd_m)
 		while (n > 0 && reply[0] != 0x79) {
 			memmove(reply, reply + 1, --n);
 		}
-		if (n >= 6) {
-			ret = pico4_ipd_parse_position(reply, n, out_ipd_m) ? 0 : -EPROTO;
+		if (n == length) {
+			ret = 0;
 		}
 	}
 out:
 	close(fd);
 	return ret;
+}
+
+int
+pico4_ipd_read(const char *device, double *out_ipd_m)
+{
+	uint8_t reply[6];
+	int ret = transact(device, pico4_ipd_get_position, reply, sizeof(reply));
+	if (ret != 0) {
+		return ret;
+	}
+	return pico4_ipd_parse_position(reply, sizeof(reply), out_ipd_m) ? 0 : -EPROTO;
+}
+
+int
+pico4_brightness_read(const char *device, int *out_level)
+{
+	const uint8_t request[] = {0xA0, 0x06, 0, 0, 0, 0xA6};
+	uint8_t reply[4];
+	int ret = transact(device, request, reply, sizeof(reply));
+	if (ret != 0) {
+		return ret;
+	}
+	if ((reply[0] ^ reply[1] ^ reply[2]) != reply[3] || reply[2] != 0 || reply[1] > 100) {
+		return -EPROTO;
+	}
+	*out_level = reply[1];
+	return 0;
+}
+
+int
+pico4_brightness_write(const char *device, int level)
+{
+	if (level < PICO4_MIN_BRIGHTNESS || level > 100) {
+		return -EINVAL;
+	}
+	const uint8_t request[] = {0xA0, 0x05, 0, (uint8_t)level, 0, (uint8_t)(0xA5 ^ level)};
+	uint8_t ack;
+	return transact(device, request, &ack, sizeof(ack));
 }
