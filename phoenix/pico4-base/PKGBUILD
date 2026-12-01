@@ -4,9 +4,9 @@
 # clock, the panel probe, zram swap and the PICO 4's policy files. The preset enables the services; the tests
 # run in the build.
 pkgname=pico4-base
-pkgver=2026.11.25
+pkgver=2026.12.1
 pkgrel=1
-pkgdesc="PICO 4 system: preinit hooks, charger mode, Wi-Fi and Bluetooth addresses, clock, panel probe"
+pkgdesc="PICO 4 system: preinit hooks (the way into the recovery), charger mode, Wi-Fi and Bluetooth addresses, clock, panel probe"
 arch=(any)
 url="https://github.com/overpressure/phoenix/tree/main/docs"
 license=(Unlicense)
@@ -46,6 +46,7 @@ source=(50-pico4-wifi-address.conf
         vrdevice_path
         test_clock.py test_config.py test_qca6390.py
         test_charger.sh
+        test_recovery_key.sh
         50-pico4-base.preset)
 sha256sums=('a4671220f5b6aa835752b9d43439895ab33fec8cb4ef6604b7675a447ebeee70'
             '7824a2b49644845d9ec8328d8a274069d83b302c2408a12d4624515aefa5077a'
@@ -65,7 +66,7 @@ sha256sums=('a4671220f5b6aa835752b9d43439895ab33fec8cb4ef6604b7675a447ebeee70'
             '66b833cf8ae18a61fcf6b01070daf9b7b5518a9044bb3ac47bb4411cebec7ec9'
             '945d7cf3c1ab04e8593929a33590f76c84661d0fdbc5c5b030ca5ba2146fc46c'
             '13a95abbfe73427d2f0d0a5e139f55254f8ca46cf67f144e73b2b38d39902f1b'
-            '36174723207605a1ee4b48b92b1e58e9d35950314b1629017f0ba9f1378a9578'
+            '9565cf9006e1de069d96d9da69b7159f4d2a96dcaa26df68ef23a130ba23d705'
             '6c9e7d15eaf9f48aeb6c6bfd2107c2960cd14b0a53f2b4f3e569f5f31fe7409b'
             '6aa5a39edf0c61554068b9009f1739f77302f00acfa2b464b4ca2e1c4fa337b1'
             '73df2eef1c75bac824d957997a34b7ff60cbf452fb232654b5e99e5fb537055b'
@@ -78,11 +79,13 @@ sha256sums=('a4671220f5b6aa835752b9d43439895ab33fec8cb4ef6604b7675a447ebeee70'
             '41c7e01d2f0936915598b2844642e2c0b3ccdeace606fffba1cd368f8d7d63d7'
             '2b1d293a8b30e06617ac87ac16e2ab82b5d09a4f7fc4c4e7c7c86f193ee35474'
             'ae94fd605c024946c86508864e15dfcebf04a0d14008913fe4f17c15ecce8e59'
+            '42e89d4c69d82e07b3a58854ad7f2fe9dacef3b3d8fa0f7e5a4a2641468fcad0'
             'e144487e69f248d0aea93f1b90b0fa5f7e81069effd565760900f2cf4cce9d6e')
 
 build() {
   python3 -B -m unittest test_clock test_config test_qca6390
   bash test_charger.sh
+  bash test_recovery_key.sh
 }
 
 package() {
