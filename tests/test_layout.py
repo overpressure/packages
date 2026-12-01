@@ -169,11 +169,12 @@ class Definitions(unittest.TestCase):
         for name in tracked():
             self.assertNotIn(b"\r\n", (ROOT / name).read_bytes(), name)
 
-    def test_the_readme_builds_in_the_workflows_image(self) -> None:
+    def test_the_build_document_builds_in_the_workflows_image(self) -> None:
         workflow = (ROOT / ".github/workflows/packages.yml").read_text(encoding="utf-8")
         builder = re.search(r"^  BUILDER: (\S+)$", workflow, re.MULTILINE)
         assert builder is not None
-        images = re.findall(r"ghcr\.io/overpressure/builder:\S+", (ROOT / "README.md").read_text(encoding="utf-8"))
+        building = (ROOT / "docs/develop/building.md").read_text(encoding="utf-8")
+        images = re.findall(r"ghcr\.io/overpressure/builder:\S+", building)
         self.assertEqual(set(images), {builder.group(1)})
 
 

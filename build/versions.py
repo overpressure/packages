@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Unlicense
-"""The release's name, and every changed recipe's version raised (overpressure's docs/releasing.md, versions).
+"""The release's name, and every changed recipe's version raised (overpressure's docs/develop/releasing.md, versions).
 
     python3 build/versions.py next-release          the next release's name: YYYY.M.PATCH, this month's next patch
     python3 build/versions.py check [--against TAG] every recipe changed since TAG (the newest release) raises its
