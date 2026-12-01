@@ -32,7 +32,7 @@ echo on > /proc/sys/kernel/printk_devkmsg 2>/dev/null
 # recovery would start it again.
 fail() {
 	sync
-	if [ "$(stage1_arg failover recovery)" = reboot ]; then
+	if [ "$(boot_arg failover recovery)" = reboot ]; then
 		log "preinit: $*; rebooting"
 		exec "$OP_REBOOT"
 	fi
@@ -56,7 +56,7 @@ hooks early
 
 # Valve's kernel starts with the performance governor; schedutil, as stock systems run (overpressure.cpugov=keep
 # leaves it). The session's own units change single policies later.
-gov=$(stage1_arg cpugov schedutil)
+gov=$(boot_arg cpugov schedutil)
 if [ "$gov" != keep ]; then
 	for p in /sys/devices/system/cpu/cpufreq/policy*; do
 		grep -qw "$gov" "$p/scaling_available_governors" 2>/dev/null && echo "$gov" > "$p/scaling_governor"

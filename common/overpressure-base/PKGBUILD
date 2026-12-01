@@ -6,7 +6,7 @@
 # recovery-watch: the image build installs both from overpressure, as the maintenance system has them, with the
 # headset's values in /etc/overpressure/headset. The preset enables the services; the tests run in the build.
 pkgname=overpressure-base
-pkgver=2026.11.25
+pkgver=2026.12.2
 pkgrel=1
 pkgdesc="overpressure's installed system: preinit, storage and recovery policy, USB link"
 arch=(any)
@@ -60,8 +60,8 @@ sha256sums=('952324c99b08f87f6d318258eb24915ed4f18a4f9fa219e756bbca70d5bd8396'
             '348149c0868968b67aaaae4089e11aa57ae8f5cdd5825fbb4f0348f19cde6100'
             '2ea57f94d019d06749806ff684dc2bd698331d692664ab0d7200842be6ddf7d0'
             '6811c9bfb572354dab5520b165ff141c6de699d2b89a355632d6501068ec4ef9'
-            'c6106dcb00d038fc5d7a927723444788549b87c424a365efd6af0ddff1d8c68c'
-            '6b58f411cea35505189113efddba778f07ea3de5ad5546c35f3ce881b034beb6'
+            '2065af68d4ae80813404ad132feb11a8dba281f8e7c201f6bba0d5f1ad38c4a1'
+            '207d7dfc88804efffd78d33d872cdd4affc5ad4df139fcac4114b6bb6eb21898'
             '42e864cce089ddec10704c74a404d4713e9b1371284e88e29c8a396f43e0bf42'
             '7e2e20deeb0a824f77178be78dd3b52ba3b0eea92723b634279adc2c5e0d38b7'
             '3daf42f9b44dfcf6d4ae65018d633198503fa9071596c443a188fe37ec379d78'
