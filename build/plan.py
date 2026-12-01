@@ -4,7 +4,9 @@
 
     python3 build/plan.py --builder IMAGE HEADSET...
 
-prints a JSON list of {"headset", "layer", "name", "key"}. The key is a hash of everything a package's
+prints a JSON list of {"headset", "slug", "layer", "name", "key"}: HEADSET is an image definition below headsets/,
+CODENAME/FLAVOUR (phoenix/steamos), and its slug the same with a dash, for names that take no slash (CI's caches
+and artifacts). The key is a hash of everything a package's
 bytes depend on: its recipe folder, build/packages.sh, the build image and what the build environment
 takes from the headset's definition: its repositories (pacman.conf), its pins (packages.lock) and the
 packages packages.txt takes from the Frame's repository, which the environment installs. The rest of
@@ -70,7 +72,8 @@ def plan(headsets: list[str], builder: str) -> list[dict[str, str]]:
                     if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)
                 ]
                 key = digest(shared + own, f"builder {builder}\n{frame}")
-                jobs.append({"headset": headset, "layer": layer, "name": folder.name, "key": key[:32]})
+                slug = headset.replace("/", "-")
+                jobs.append({"headset": headset, "slug": slug, "layer": layer, "name": folder.name, "key": key[:32]})
     return jobs
 
 

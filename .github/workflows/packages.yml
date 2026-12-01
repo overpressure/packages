@@ -35,7 +35,8 @@ concurrency:
 
 env:
   BUILDER: ghcr.io/overpressure/builder:2026.11.12@sha256:ba4a5ec8adb886b60b873b28d7d6454abd40c1a58d08a6f6fd7d5efc65d8e4b2
-  HEADSETS: phoenix
+  # The image definitions, headsets/CODENAME/FLAVOUR: one for each system a headset's install builds.
+  HEADSETS: phoenix/steamos
   RELEASE: ${{ inputs.release != '' }}
 
 jobs:
@@ -87,7 +88,7 @@ jobs:
       contents: read
       actions: read # an earlier run's build
     env:
-      KEY: package-${{ matrix.package.headset }}-${{ matrix.package.name }}-${{ matrix.package.key }}
+      KEY: package-${{ matrix.package.slug }}-${{ matrix.package.name }}-${{ matrix.package.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The cached build
@@ -119,7 +120,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: logs-${{ matrix.package.headset }}-${{ matrix.package.name }}
+          name: logs-${{ matrix.package.slug }}-${{ matrix.package.name }}
           path: out/logs/
       - name: Kept for the next build
         if: steps.cache.outputs.cache-hit != 'true' && env.RELEASE != 'true'

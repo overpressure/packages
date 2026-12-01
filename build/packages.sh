@@ -6,8 +6,9 @@
 #   build/packages.sh HEADSET WORKDIR OUTDIR [PACKAGE...]
 #   build/packages.sh --databases HEADSET WORKDIR OUTDIR
 #
-# HEADSET  headsets/HEADSET: its layers (layers), its repositories (pacman.conf), its packages
-#          (packages.txt) and their pins (packages.lock), whose versions the packages build against.
+# HEADSET  headsets/HEADSET, an image definition: CODENAME/FLAVOUR, one for each system a headset's install builds
+#          (phoenix/steamos). Its layers (layers), its repositories (pacman.conf), its packages (packages.txt) and
+#          their pins (packages.lock), whose versions the packages build against.
 # WORKDIR  the build environment and the build trees, on a Linux file system; kept, so a second run
 #          rebuilds only what changed.
 # OUTDIR   OUTDIR/LAYER/: the layer's packages and its database overpressure-LAYER.db; OUTDIR/sources/:

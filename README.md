@@ -14,7 +14,7 @@ image, so that an image's build downloads them instead of compiling them.
 | `sm8250/` | packages for the Snapdragon XR2 (SM8250): `sm8250-base` (the DSPs' start, the persist partition, the Wi-Fi and video codec probes), hexagonrpc, the DSPs' file server | `sm8250-*` |
 | `phoenix/` | packages for the PICO 4: Monado with the PICO 4's driver and its tools, Basalt with the PICO 4's settings, `pico4-slamd` (the default head tracker: the host for PICO OS's libSlam on the CDSP), the compositor's swapchain layer, Steam Link's controller shim, the graphics test, and the system around Valve's userspace with its tests: `pico4-base` (preinit's PICO 4 hooks, charger mode, Wi-Fi and Bluetooth addresses, clock, panels), `pico4-power` (fan, battery guard, power key), `pico4-audio`, `pico4-xr` (DSPs, IMU, station, lenses, cameras), `pico4-session` (Valve's session and SteamVR's settings), `pico4-checks` (the acceptance checks); each one's preset enables its units | `pico4-*` |
 | `hollywood/` | packages for the Meta Quest 2 ([overpressure/hollywood](https://github.com/overpressure/hollywood)): none yet, the folder holds a `.gitkeep` until its first packages | |
-| `headsets/<codename>/` | a headset's image definition: `layers`, `pacman.conf`, `packages.txt`, `packages.lock`; `headsets/hollywood/` holds a `.gitkeep` until its first packages | |
+| `headsets/<codename>/<flavour>/` | a headset's image definition for one flavour (the system its install builds: `steamos`, ...): `layers`, `pacman.conf`, `packages.txt`, `packages.lock`; `headsets/hollywood/` holds a `.gitkeep` until its first packages | |
 | `build/packages.sh`, `build/plan.py`, `build/notes.py`, `build/versions.py` | the build of a headset's packages; the jobs and cache keys CI builds them with; a release's notes; a release's name and the check that changed recipes raise their version | |
 | `tests/` | the checks of the layout, of the build plan, of the release notes, of the versions and of pico4-monado's texts | |
 
@@ -26,7 +26,11 @@ LAYER/RECIPE` writes those after a change. A `docs/...` path in a recipe's comme
 
 ## Image definitions
 
-`headsets/<codename>/` defines what a headset's system image installs:
+`headsets/<codename>/<flavour>/` defines what a headset's system image installs for one flavour, the system the
+owner chooses at the install: `steamos` (Valve's SteamOS, as on the Steam Frame; every headset's default), and later
+others such as overpressure OS, Linux with open-source VR in place of Steam
+([overpressure/overpressure#40](https://github.com/overpressure/overpressure/issues/40)). overpressure's build takes
+the flavour's part of the build from overpressure itself (`overpressure/build/flavours/<flavour>.sh`). A definition:
 
 - `layers`: the layers it uses, the most general first. Each layer is a pacman repository
   `overpressure-<layer>`.
@@ -36,9 +40,11 @@ LAYER/RECIPE` writes those after a change. A `docs/...` path in a recipe's comme
   `!name` counts as installed without being installed.
 - `packages.lock`: every upstream package of the image, by SHA-256.
 
-Each headset's own repository assembles its image from this definition (the PICO 4's: `scripts/build-userspace.sh`
-in [overpressure/phoenix](https://github.com/overpressure/phoenix)), and pins the release of this repository it
-builds from.
+overpressure's userspace build (`overpressure/build/build-userspace.sh` in
+[overpressure/overpressure](https://github.com/overpressure/overpressure)) assembles a headset's image from the
+definition of the flavour chosen, and each headset's own repository pins the release of this repository it builds
+from. `build/packages.sh` and `build/plan.py` name a definition by its path below `headsets/`
+(`phoenix/steamos`); the layers its flavours share build alike.
 
 ## Building
 

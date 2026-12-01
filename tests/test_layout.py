@@ -24,13 +24,21 @@ def lines(path: Path) -> list[str]:
 
 
 def definitions() -> list[Path]:
-    """Return the headsets' image definitions; a headset's folder that holds only .gitkeep has none yet."""
-    return sorted(h for h in HEADSETS.iterdir() if {p.name for p in h.iterdir()} != {".gitkeep"})
+    """Return the image definitions, headsets/CODENAME/FLAVOUR: one for each system a headset's install builds.
+
+    A headset's folder that holds only .gitkeep has none yet.
+    """
+    return sorted(p.parent for p in HEADSETS.glob("*/*/layers"))
 
 
-def layers(headset: str) -> list[str]:
-    """Return a headset's layers, the most general first."""
-    return lines(HEADSETS / headset / "layers")
+def layers(definition: Path) -> list[str]:
+    """Return an image definition's layers, the most general first."""
+    return lines(definition / "layers")
+
+
+def label(definition: Path) -> str:
+    """Return an image definition's name, CODENAME/FLAVOUR (build/packages.sh's HEADSET)."""
+    return definition.relative_to(HEADSETS).as_posix()
 
 
 def recipes(layer: str) -> list[Path]:
@@ -87,7 +95,7 @@ def toml_list(text: str, key: str) -> list[str]:
 
 class Layers(unittest.TestCase):
     def test_every_layer_belongs_to_a_headset(self) -> None:
-        used = {layer for headset in definitions() for layer in layers(headset.name)}
+        used = {layer for definition in definitions() for layer in layers(definition)}
         folders = {p.parent.parent.name for p in ROOT.glob("*/*/PKGBUILD")}
         self.assertEqual(folders - used, set())
         for layer in used:
@@ -104,15 +112,24 @@ class Layers(unittest.TestCase):
             sections = re.findall(r"^\[([^\]]+)\]", conf, re.MULTILINE)
             ours = [s for s in sections if s.startswith("overpressure-")]
             # The headset's own layer first, each before the distribution's repositories.
-            self.assertEqual(ours, [f"overpressure-{layer}" for layer in reversed(layers(headset.name))])
+            self.assertEqual(ours, [f"overpressure-{layer}" for layer in reversed(layers(headset))])
             self.assertLess(sections.index(ours[-1]), sections.index("core"))
-            for layer in layers(headset.name):
+            for layer in layers(headset):
                 self.assertIn(
                     f"[overpressure-{layer}]\nSigLevel = Never\nServer = file:///var/cache/overpressure/{layer}\n", conf
                 )
 
 
 class Definitions(unittest.TestCase):
+    def test_a_headsets_folder_holds_a_definition_for_each_of_its_flavours(self) -> None:
+        # headsets/CODENAME/FLAVOUR, FLAVOUR the system's key in overpressure (steamos, ...): nothing else there.
+        for headset in HEADSETS.iterdir():
+            for flavour in headset.iterdir():
+                if flavour.name == ".gitkeep":
+                    continue
+                self.assertRegex(flavour.name, r"^[a-z0-9-]+$", f"{headset.name}/{flavour.name}")
+                self.assertTrue((flavour / "layers").is_file(), f"{headset.name}/{flavour.name}: no layers")
+
     def test_a_headset_without_packages_yet_holds_only_gitkeep(self) -> None:
         # Its folders exist before its first packages (the layer and headsets/<codename>/), each with a .gitkeep;
         # anything more there makes it a definition or a layer that the other tests check.
@@ -122,24 +139,30 @@ class Definitions(unittest.TestCase):
                 self.assertEqual(names, {".gitkeep"}, f"{folder.name}: drop the .gitkeep with the first files")
 
     def test_packages_come_from_the_headsets_layers(self) -> None:
-        for headset in definitions():
-            available = {f"overpressure-{layer}/{p.name}" for layer in layers(headset.name) for p in recipes(layer)}
-            text = (headset / "packages.txt").read_text(encoding="utf-8").splitlines()
+        # Every recipe of a headset's layers is installed by one of its flavours at least.
+        available: dict[str, set[str]] = {}
+        listed: dict[str, set[str]] = {}
+        for definition in definitions():
+            headset = definition.parent.name
+            own = {f"overpressure-{layer}/{p.name}" for layer in layers(definition) for p in recipes(layer)}
+            available.setdefault(headset, set()).update(own)
+            text = (definition / "packages.txt").read_text(encoding="utf-8").splitlines()
             ours = [raw for raw in text if raw.startswith("overpressure-")]
             for raw in ours:
                 name = raw.split("#", 1)[0].strip()
                 repo = name.split("/", 1)[0]
-                self.assertIn(repo.removeprefix("overpressure-"), layers(headset.name), raw)
+                self.assertIn(repo.removeprefix("overpressure-"), layers(definition), raw)
                 if ELSEWHERE in raw:
-                    self.assertNotIn(name, available, f"{raw}: here now, drop the mark")
+                    self.assertNotIn(name, own, f"{raw}: here now, drop the mark")
                 else:
-                    self.assertIn(name, available, raw)
-            listed = {raw.split("#", 1)[0].strip() for raw in ours}
-            self.assertEqual(available - listed, set(), f"{headset.name}: recipes no image installs")
+                    self.assertIn(name, own, raw)
+            listed.setdefault(headset, set()).update(raw.split("#", 1)[0].strip() for raw in ours)
+        for headset, names in available.items():
+            self.assertEqual(names - listed[headset], set(), f"{headset}: recipes no image installs")
 
     def test_lock_lines(self) -> None:
-        for headset in definitions():
-            for raw in (headset / "packages.lock").read_text(encoding="utf-8").splitlines():
+        for definition in definitions():
+            for raw in (definition / "packages.lock").read_text(encoding="utf-8").splitlines():
                 self.assertRegex(raw, r"^[0-9a-f]{64}  \S+\.pkg\.tar\.zst$")
 
     def test_files_are_lf(self) -> None:

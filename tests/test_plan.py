@@ -50,6 +50,15 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual({j["headset"] for j in jobs}, {"h"})
 
+    def test_a_flavours_definition_is_named_by_its_path_and_its_slug_has_no_slash(self) -> None:
+        flavour = self.tmp / "headsets/h/steamos"
+        flavour.mkdir()
+        for name in ("layers", "pacman.conf", "packages.lock", "packages.txt"):
+            (flavour / name).write_bytes((self.tmp / "headsets/h" / name).read_bytes())
+        jobs = plan.plan(["h/steamos"], "image")
+        self.assertEqual({(j["headset"], j["slug"]) for j in jobs}, {("h/steamos", "h-steamos")})
+        self.assertEqual([j["key"] for j in jobs], [j["key"] for j in plan.plan(["h"], "image")])  # same bytes
+
     def test_a_recipe_change_moves_only_its_key(self) -> None:
         before = self.keys()
         (self.tmp / "common/overpressure-a/fix.patch").write_text("patch\n")
