@@ -159,7 +159,22 @@ struct Updates
 	Child reader;  //!< overpressure-update status
 	Child starter; //!< systemctl start of a step's unit
 	double next = 0; //!< when to read the status again
+	long long started = 0; //!< when a step's button was let go (seconds since 1970), until the updater answers
+	double animated = 0;   //!< when the moving bar was last drawn
 };
+
+//! Seconds a step shows from its press without the updater's word, before the old status counts again.
+constexpr long long kStepHold = 10;
+//! Seconds between frames of the moving bar.
+constexpr double kAnimation = 1.0 / 15;
+
+//! Whether the page shows a moving bar: a step whose progress cannot be measured (yet).
+bool
+updates_moving(const struct pico4_updates &s)
+{
+	return s.state == PICO4_UPDATES_CHECKING || s.state == PICO4_UPDATES_INSTALLING ||
+	       (s.state == PICO4_UPDATES_DOWNLOADING && s.total <= 0);
+}
 
 struct State
 {
@@ -176,8 +191,17 @@ start_step(Updates &u, const char *step)
 {
 	const std::string unit = std::string("overpressure-update@") + step + ".service";
 	const char *const argv[] = {"systemctl", "start", "--no-block", unit.c_str(), nullptr};
-	u.message = u.starter.start(argv, false) ? nullptr : "updates_start_failed";
-	u.next = 0; // its first status, now
+	if (!u.starter.start(argv, false)) {
+		u.message = "updates_start_failed";
+		return;
+	}
+	// The step shows at once; the updater's own status takes over as soon as it writes one.
+	u.message = nullptr;
+	u.started = (long long)time(nullptr);
+	u.status.state = pico4_updates_starting(step);
+	u.status.part[0] = '\0';
+	u.status.done = u.status.total = 0;
+	u.next = 0;
 }
 
 std::string
@@ -421,6 +445,16 @@ updates_button(const struct pico4_updates &u, const char *action)
 	return strcmp(action, "download") == 0 ? "updates_download" : strcmp(action, "install") == 0 ? "updates_install" : "updates_check";
 }
 
+//! The text key naming a download's part (the updater's status), NULL for one this page does not know.
+const char *
+updates_part(const char *part)
+{
+	return strcmp(part, "update") == 0     ? "updates_part_update"
+	       : strcmp(part, "kernel") == 0   ? "updates_part_kernel"
+	       : strcmp(part, "packages") == 0 ? "updates_part_packages"
+	                                       : nullptr;
+}
+
 //! The updates' page, in the page's pixels from its margin.
 void
 draw_updates(cairo_t *c, const Updates &u, const Texts &t)
@@ -461,26 +495,44 @@ draw_updates(cairo_t *c, const Updates &u, const Texts &t)
 	if (!head.empty()) {
 		y += pico4_text::draw(c, head, 0, y, w, 30, true) + 24;
 	}
-	if (s.state == PICO4_UPDATES_DOWNLOADING) {
-		// The bar, its bytes, and that it goes on without the dashboard.
+	if (s.state == PICO4_UPDATES_DOWNLOADING || updates_moving(s)) {
+		// The bar: how much of the part is there, or, while that cannot be measured, a segment moving along it.
 		rounded(c, 0, y, w, 16, 8);
 		cairo_set_source_rgb(c, 0.30, 0.33, 0.37);
 		cairo_fill(c);
-		const double done = pico4_updates_fraction(&s);
-		if (done > 0) {
-			rounded(c, 0, y, w * done > 16 ? w * done : 16, 16, 8);
-			cairo_set_source_rgb(c, 0.27, 0.56, 0.90);
+		cairo_set_source_rgb(c, 0.27, 0.56, 0.90);
+		if (updates_moving(s)) {
+			const double segment = w / 4, along = fmod(now_s() / 1.5, 1.0) * (w + segment) - segment;
+			cairo_save(c);
+			cairo_rectangle(c, 0, y, w, 16);
+			cairo_clip(c);
+			rounded(c, along, y, segment, 16, 8);
 			cairo_fill(c);
+			cairo_restore(c);
+		} else {
+			const double done = pico4_updates_fraction(&s);
+			if (done > 0) {
+				rounded(c, 0, y, w * done > 16 ? w * done : 16, 16, 8);
+				cairo_fill(c);
+			}
 		}
 		y += 34;
-		if (s.total > 0) {
-			char bytes[64];
-			snprintf(bytes, sizeof(bytes), "%lld / %lld MB", s.done >> 20, s.total >> 20);
-			colour(c, kDim);
-			y += pico4_text::draw(c, bytes, 0, y, w, 22, false) + 20;
+		if (s.state == PICO4_UPDATES_DOWNLOADING) {
+			// What it fetches now, with its bytes once their number is known, and that it goes on without the dashboard.
+			const char *part = updates_part(s.part);
+			std::string line = part != nullptr ? t.our(part) : "";
+			if (s.total > 0) {
+				char bytes[48];
+				pico4_updates_bytes(s.done, s.total, bytes, sizeof(bytes));
+				line += (line.empty() ? "" : ": ") + std::string(bytes);
+			}
+			if (!line.empty()) {
+				colour(c, kDim);
+				y += pico4_text::draw(c, line, 0, y, w, 22, false) + 20;
+			}
+			colour(c, kText);
+			pico4_text::draw(c, t.our("updates_background"), 0, y, w, 22, false);
 		}
-		colour(c, kText);
-		pico4_text::draw(c, t.our("updates_background"), 0, y, w, 22, false);
 	} else if (!body.empty()) {
 		// A release's notes may run long: they stop above the button.
 		cairo_save(c);
@@ -738,7 +790,19 @@ render(const char *dir, const char *language)
 	             "signed update without a computer\n- Lens distance presets keep their place");
 	draw_tab(tab, s, t);
 	save(tab, "settings-updates-available");
+	u.state = PICO4_UPDATES_CHECKING;
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-checking");
 	u.state = PICO4_UPDATES_DOWNLOADING;
+	put(u.part, "kernel");
+	u.done = 154492;
+	u.total = 154492;
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-downloading-kernel");
+	put(u.part, "packages");
+	u.done = u.total = 0;
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-downloading-unknown");
 	u.done = 1200ll << 20;
 	u.total = 2900ll << 20;
 	draw_tab(tab, s, t);
@@ -1024,6 +1088,7 @@ main(int argc, char **argv)
 		if (u.starter.poll()) {
 			if (u.starter.status != 0) {
 				u.message = "updates_start_failed";
+				u.started = 0; // the status as it is, again
 			}
 			u.next = 0;
 			tab_dirty = true;
@@ -1035,11 +1100,19 @@ main(int argc, char **argv)
 		}
 		if (u.reader.poll()) {
 			struct pico4_updates latest;
+			const long long wall = (long long)time(nullptr);
 			if (u.reader.status == 0 && pico4_updates_parse(u.reader.out.c_str(), &latest) &&
-			    memcmp(&latest, &u.status, sizeof(latest)) != 0) {
-				u.status = latest;
-				tab_dirty = true;
+			    pico4_updates_take(&latest, u.started, wall, kStepHold)) {
+				u.started = 0;
+				if (memcmp(&latest, &u.status, sizeof(latest)) != 0) {
+					u.status = latest;
+					tab_dirty = true;
+				}
 			}
+		}
+		if (visible && s.page == PICO4_SETTINGS_UPDATES && updates_moving(u.status) && now - u.animated >= kAnimation) {
+			u.animated = now;
+			tab_dirty = true;
 		}
 
 		// Once before anyone looks, so that the tab never opens blank.

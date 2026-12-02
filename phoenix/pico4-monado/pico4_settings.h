@@ -129,7 +129,9 @@ struct pico4_updates
 	enum pico4_updates_state state;
 	bool current; //!< idle after a check that found nothing newer
 	char installed[48], version[48], title[128], notes[640], reason[256], step[16];
-	long long done, total; //!< a download's bytes
+	char part[16];          //!< what a download fetches now: update, kernel or packages
+	long long done, total;  //!< its bytes; total 0 while its size is not known yet
+	long long time;         //!< when the updater wrote it, in seconds since 1970
 };
 
 // The page, in the page's pixels from its 30 px margin: the text from the top, a download's bar,
@@ -286,6 +288,10 @@ pico4_updates_parse(const char *json, struct pico4_updates *u)
 	if (pico4_json_field(json, "total", number, sizeof(number))) {
 		u->total = atoll(number);
 	}
+	if (pico4_json_field(json, "time", number, sizeof(number))) {
+		u->time = atoll(number);
+	}
+	pico4_json_field(json, "part", u->part, sizeof(u->part));
 	return true;
 }
 
@@ -315,6 +321,40 @@ pico4_updates_fraction(const struct pico4_updates *u)
 	}
 	const double f = (double)u->done / (double)u->total;
 	return f < 0 ? 0 : f > 1 ? 1 : f;
+}
+
+//! A download's bytes as "DONE / TOTAL UNIT" in @p out, in the unit that suits TOTAL (KB, MB, GB).
+static inline void
+pico4_updates_bytes(long long done, long long total, char *out, size_t size)
+{
+	if (total >= 1ll << 30) {
+		snprintf(out, size, "%.1f / %.1f GB", done / 1073741824.0, total / 1073741824.0);
+	} else if (total >= 1ll << 20) {
+		snprintf(out, size, "%lld / %lld MB", done >> 20, total >> 20);
+	} else {
+		snprintf(out, size, "%lld / %lld KB", (done + 1023) >> 10, (total + 1023) >> 10);
+	}
+}
+
+//! The state a step @p action shows from the moment its button is let go, before the updater says so itself.
+static inline enum pico4_updates_state
+pico4_updates_starting(const char *action)
+{
+	return strcmp(action, "download") == 0 ? PICO4_UPDATES_DOWNLOADING
+	       : strcmp(action, "install") == 0 ? PICO4_UPDATES_INSTALLING
+	                                         : PICO4_UPDATES_CHECKING;
+}
+
+/*!
+ * Whether the page takes the status @p read, written at its time, after a step's button was let go
+ * at @p pressed (seconds since 1970; 0: none): a status from before the press only once @p hold
+ * seconds have passed since it, so the step shows at once and a step that never started shows the
+ * old status again.
+ */
+static inline bool
+pico4_updates_take(const struct pico4_updates *read, long long pressed, long long now, long long hold)
+{
+	return pressed == 0 || read->time >= pressed || now >= pressed + hold;
 }
 
 //! Whether (@p x, @p y) of the updates' page is on its button, where it is @p shown.

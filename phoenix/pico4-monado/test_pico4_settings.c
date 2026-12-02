@@ -72,6 +72,27 @@ main(void)
 	EXPECT(u.state == PICO4_UPDATES_DOWNLOADING && u.done == 1048576 && u.total == 4194304);
 	EXPECT(pico4_updates_fraction(&u) == 0.25);
 	EXPECT(pico4_updates_action(&u) == NULL);
+	EXPECT(strcmp(u.part, "packages") == 0);
+	// Its bytes in the unit that suits the part: a small file is no "0 / 0 MB".
+	char bytes[48];
+	pico4_updates_bytes(154492, 154492, bytes, sizeof(bytes));
+	EXPECT(strcmp(bytes, "151 / 151 KB") == 0);
+	pico4_updates_bytes(12ll << 20, 28860316, bytes, sizeof(bytes));
+	EXPECT(strcmp(bytes, "12 / 27 MB") == 0);
+	pico4_updates_bytes(1288490188ll, 3152019456ll, bytes, sizeof(bytes));
+	EXPECT(strcmp(bytes, "1.2 / 2.9 GB") == 0);
+	// A step shows from the moment its button is let go; the status from before the press waits until the
+	// updater writes a newer one, or the hold is over (a step that never started).
+	EXPECT(pico4_updates_starting("check") == PICO4_UPDATES_CHECKING);
+	EXPECT(pico4_updates_starting("download") == PICO4_UPDATES_DOWNLOADING);
+	EXPECT(pico4_updates_starting("install") == PICO4_UPDATES_INSTALLING);
+	struct pico4_updates old = {.state = PICO4_UPDATES_IDLE, .time = 1000};
+	EXPECT(!pico4_updates_take(&old, 1005, 1006, 10));
+	EXPECT(pico4_updates_take(&old, 1005, 1015, 10));
+	EXPECT(pico4_updates_take(&old, 0, 1006, 10));
+	struct pico4_updates newer = {.state = PICO4_UPDATES_CHECKING, .time = 1005};
+	EXPECT(pico4_updates_take(&newer, 1005, 1006, 10));
+	EXPECT(pico4_updates_parse("{\"state\": \"idle\", \"time\": 1796215710}", &u) && u.time == 1796215710);
 	// Idle after a check: Check again; ready: Restart and install; installing: nothing.
 	EXPECT(pico4_updates_parse("{\"current\": true, \"installed\": \"2026.12.0b2\", \"state\": \"idle\"}", &u));
 	EXPECT(u.current && strcmp(pico4_updates_action(&u), "check") == 0);

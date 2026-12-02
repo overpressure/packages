@@ -61,6 +61,9 @@ updates_installing = Restarting into overpressure recovery…
 updates_failed = That did not work: %s
 updates_retry = Try again
 updates_start_failed = The updater could not be started.
+updates_part_update = The release
+updates_part_kernel = The kernel
+updates_part_packages = The system's packages
 
 [german]
 setup_welcome = Richten wir deine PICO 4 ein: Sprache, Zeitzone, WLAN, Controller und Linsen.
@@ -118,6 +121,9 @@ updates_installing = Neustart in die overpressure recovery …
 updates_failed = Das hat nicht geklappt: %s
 updates_retry = Erneut versuchen
 updates_start_failed = Die Aktualisierung konnte nicht gestartet werden.
+updates_part_update = Die Version
+updates_part_kernel = Der Kernel
+updates_part_packages = Die Pakete des Systems
 
 [french]
 setup_welcome = Configurons votre PICO 4 : langue, fuseau horaire, Wi-Fi, manettes et lentilles.
@@ -175,6 +181,9 @@ updates_installing = Redémarrage dans overpressure recovery…
 updates_failed = Cela n'a pas fonctionné : %s
 updates_retry = Réessayer
 updates_start_failed = La mise à jour n'a pas pu être lancée.
+updates_part_update = La version
+updates_part_kernel = Le noyau
+updates_part_packages = Les paquets du système
 
 [spanish]
 setup_welcome = Vamos a configurar tus PICO 4: idioma, zona horaria, wifi, mandos y lentes.
@@ -232,6 +241,9 @@ updates_installing = Reiniciando en overpressure recovery…
 updates_failed = No ha funcionado: %s
 updates_retry = Reintentar
 updates_start_failed = No se pudo iniciar el actualizador.
+updates_part_update = La versión
+updates_part_kernel = El kernel
+updates_part_packages = Los paquetes del sistema
 
 [latam]
 setup_welcome = Configuremos tus PICO 4: idioma, zona horaria, wifi, controles y lentes.
@@ -289,6 +301,9 @@ updates_installing = Reiniciando en overpressure recovery…
 updates_failed = No funcionó: %s
 updates_retry = Reintentar
 updates_start_failed = No se pudo iniciar el actualizador.
+updates_part_update = La versión
+updates_part_kernel = El kernel
+updates_part_packages = Los paquetes del sistema
 
 [italian]
 setup_welcome = Configuriamo il tuo PICO 4: lingua, fuso orario, Wi-Fi, controller e lenti.
@@ -346,6 +361,9 @@ updates_installing = Riavvio in overpressure recovery…
 updates_failed = Non ha funzionato: %s
 updates_retry = Riprova
 updates_start_failed = Impossibile avviare l'aggiornamento.
+updates_part_update = La versione
+updates_part_kernel = Il kernel
+updates_part_packages = I pacchetti del sistema
 
 [brazilian]
 setup_welcome = Vamos configurar seu PICO 4: idioma, fuso horário, Wi-Fi, controles e lentes.
@@ -403,6 +421,9 @@ updates_installing = Reiniciando no overpressure recovery…
 updates_failed = Não deu certo: %s
 updates_retry = Tentar novamente
 updates_start_failed = Não foi possível iniciar o atualizador.
+updates_part_update = A versão
+updates_part_kernel = O kernel
+updates_part_packages = Os pacotes do sistema
 
 [portuguese]
 setup_welcome = Vamos configurar os seus PICO 4: idioma, fuso horário, Wi-Fi, comandos e lentes.
@@ -460,6 +481,9 @@ updates_installing = A reiniciar no overpressure recovery…
 updates_failed = Não funcionou: %s
 updates_retry = Tentar novamente
 updates_start_failed = Não foi possível iniciar o atualizador.
+updates_part_update = A versão
+updates_part_kernel = O kernel
+updates_part_packages = Os pacotes do sistema
 
 [dutch]
 setup_welcome = Laten we je PICO 4 instellen: taal, tijdzone, wifi, controllers en lenzen.
@@ -517,6 +541,9 @@ updates_installing = Herstarten in overpressure recovery…
 updates_failed = Dat is niet gelukt: %s
 updates_retry = Opnieuw proberen
 updates_start_failed = De updater kon niet worden gestart.
+updates_part_update = De versie
+updates_part_kernel = De kernel
+updates_part_packages = De pakketten van het systeem
 
 [danish]
 setup_welcome = Lad os konfigurere dit PICO 4: sprog, tidszone, wi-fi, controllere og linser.
@@ -574,6 +601,9 @@ updates_installing = Genstarter i overpressure recovery …
 updates_failed = Det lykkedes ikke: %s
 updates_retry = Prøv igen
 updates_start_failed = Opdateringen kunne ikke startes.
+updates_part_update = Versionen
+updates_part_kernel = Kernen
+updates_part_packages = Systemets pakker
 
 [swedish]
 setup_welcome = Nu konfigurerar vi ditt PICO 4: språk, tidszon, wifi, handkontroller och linser.
@@ -631,6 +661,9 @@ updates_installing = Startar om i overpressure recovery …
 updates_failed = Det fungerade inte: %s
 updates_retry = Försök igen
 updates_start_failed = Uppdateringen kunde inte startas.
+updates_part_update = Versionen
+updates_part_kernel = Kärnan
+updates_part_packages = Systemets paket
 
 [norwegian]
 setup_welcome = La oss sette opp PICO 4: språk, tidssone, wifi, kontrollere og linser.
@@ -688,6 +721,9 @@ updates_installing = Starter på nytt i overpressure recovery …
 updates_failed = Det fungerte ikke: %s
 updates_retry = Prøv igjen
 updates_start_failed = Oppdateringen kunne ikke startes.
+updates_part_update = Versjonen
+updates_part_kernel = Kjernen
+updates_part_packages = Systemets pakker
 
 [finnish]
 setup_welcome = Otetaan PICO 4 käyttöön: kieli, aikavyöhyke, Wi-Fi, ohjaimet ja linssit.
@@ -745,6 +781,9 @@ updates_installing = Käynnistetään uudelleen overpressure recoveryyn…
 updates_failed = Se ei onnistunut: %s
 updates_retry = Yritä uudelleen
 updates_start_failed = Päivitystä ei voitu käynnistää.
+updates_part_update = Versio
+updates_part_kernel = Ydin
+updates_part_packages = Järjestelmän paketit
 
 [polish]
 setup_welcome = Skonfigurujmy PICO 4: język, strefę czasową, Wi-Fi, kontrolery i soczewki.
@@ -802,6 +841,9 @@ updates_installing = Ponowne uruchamianie w overpressure recovery…
 updates_failed = Nie udało się: %s
 updates_retry = Spróbuj ponownie
 updates_start_failed = Nie udało się uruchomić aktualizacji.
+updates_part_update = Wersja
+updates_part_kernel = Jądro
+updates_part_packages = Pakiety systemu
 
 [czech]
 setup_welcome = Pojďme nastavit vaše PICO 4: jazyk, časové pásmo, Wi-Fi, ovladače a čočky.
@@ -859,6 +901,9 @@ updates_installing = Restart do overpressure recovery…
 updates_failed = Nepodařilo se: %s
 updates_retry = Zkusit znovu
 updates_start_failed = Aktualizaci se nepodařilo spustit.
+updates_part_update = Verze
+updates_part_kernel = Jádro
+updates_part_packages = Balíčky systému
 
 [hungarian]
 setup_welcome = Állítsuk be a PICO 4-et: nyelv, időzóna, Wi-Fi, kontrollerek és lencsék.
@@ -916,6 +961,9 @@ updates_installing = Újraindítás az overpressure recoverybe…
 updates_failed = Nem sikerült: %s
 updates_retry = Újra
 updates_start_failed = A frissítőt nem sikerült elindítani.
+updates_part_update = A kiadás
+updates_part_kernel = A kernel
+updates_part_packages = A rendszer csomagjai
 
 [romanian]
 setup_welcome = Să configurăm ochelarii PICO 4: limba, fusul orar, Wi-Fi, controlerele și lentilele.
@@ -973,6 +1021,9 @@ updates_installing = Se repornește în overpressure recovery…
 updates_failed = Nu a funcționat: %s
 updates_retry = Încearcă din nou
 updates_start_failed = Actualizarea nu a putut fi pornită.
+updates_part_update = Versiunea
+updates_part_kernel = Nucleul
+updates_part_packages = Pachetele sistemului
 
 [bulgarian]
 setup_welcome = Нека настроим PICO 4: език, часова зона, Wi-Fi, контролери и лещи.
@@ -1030,6 +1081,9 @@ updates_installing = Рестартиране в overpressure recovery…
 updates_failed = Не се получи: %s
 updates_retry = Опитай отново
 updates_start_failed = Актуализацията не можа да се стартира.
+updates_part_update = Версията
+updates_part_kernel = Ядрото
+updates_part_packages = Пакетите на системата
 
 [russian]
 setup_welcome = Давайте настроим PICO 4: язык, часовой пояс, Wi-Fi, контроллеры и линзы.
@@ -1087,6 +1141,9 @@ updates_installing = Перезапуск в overpressure recovery…
 updates_failed = Не получилось: %s
 updates_retry = Повторить
 updates_start_failed = Не удалось запустить обновление.
+updates_part_update = Версия
+updates_part_kernel = Ядро
+updates_part_packages = Пакеты системы
 
 [ukrainian]
 setup_welcome = Налаштуймо PICO 4: мову, часовий пояс, Wi-Fi, контролери та лінзи.
@@ -1144,6 +1201,9 @@ updates_installing = Перезапуск в overpressure recovery…
 updates_failed = Не вдалося: %s
 updates_retry = Спробувати ще раз
 updates_start_failed = Не вдалося запустити оновлення.
+updates_part_update = Версія
+updates_part_kernel = Ядро
+updates_part_packages = Пакети системи
 
 [greek]
 setup_welcome = Ας ρυθμίσουμε το PICO 4: γλώσσα, ζώνη ώρας, Wi-Fi, χειριστήρια και φακούς.
@@ -1201,6 +1261,9 @@ updates_installing = Επανεκκίνηση στο overpressure recovery…
 updates_failed = Δεν λειτούργησε: %s
 updates_retry = Δοκίμασε ξανά
 updates_start_failed = Η ενημέρωση δεν μπόρεσε να ξεκινήσει.
+updates_part_update = Η έκδοση
+updates_part_kernel = Ο πυρήνας
+updates_part_packages = Τα πακέτα του συστήματος
 
 [turkish]
 setup_welcome = PICO 4'ünüzü kuralım: dil, saat dilimi, Wi-Fi, kumandalar ve lensler.
@@ -1258,6 +1321,9 @@ updates_installing = overpressure recovery ile yeniden başlatılıyor…
 updates_failed = Olmadı: %s
 updates_retry = Yeniden dene
 updates_start_failed = Güncelleyici başlatılamadı.
+updates_part_update = Sürüm
+updates_part_kernel = Çekirdek
+updates_part_packages = Sistemin paketleri
 
 [arabic]
 setup_welcome = لنُعدّ نظارة PICO 4: اللغة والمنطقة الزمنية وشبكة Wi-Fi ووحدات التحكم والعدسات.
@@ -1315,6 +1381,9 @@ updates_installing = جارٍ إعادة التشغيل في overpressure recove
 updates_failed = لم ينجح ذلك: %s
 updates_retry = إعادة المحاولة
 updates_start_failed = تعذّر بدء أداة التحديث.
+updates_part_update = الإصدار
+updates_part_kernel = النواة
+updates_part_packages = حزم النظام
 
 [japanese]
 setup_welcome = PICO 4 をセットアップしましょう：言語、タイムゾーン、Wi-Fi、コントローラー、レンズ。
@@ -1372,6 +1441,9 @@ updates_installing = overpressure recovery で再起動しています…
 updates_failed = うまくいきませんでした: %s
 updates_retry = 再試行
 updates_start_failed = アップデーターを開始できませんでした。
+updates_part_update = リリース
+updates_part_kernel = カーネル
+updates_part_packages = システムのパッケージ
 
 [koreana]
 setup_welcome = PICO 4를 설정해 보겠습니다: 언어, 시간대, Wi-Fi, 컨트롤러, 렌즈.
@@ -1429,6 +1501,9 @@ updates_installing = overpressure recovery로 다시 시작하는 중…
 updates_failed = 실패했습니다: %s
 updates_retry = 다시 시도
 updates_start_failed = 업데이트 프로그램을 시작할 수 없습니다.
+updates_part_update = 릴리스
+updates_part_kernel = 커널
+updates_part_packages = 시스템 패키지
 
 [schinese]
 setup_welcome = 让我们来设置 PICO 4：语言、时区、Wi-Fi、手柄和镜片。
@@ -1486,6 +1561,9 @@ updates_installing = 正在重启进入 overpressure recovery…
 updates_failed = 未成功：%s
 updates_retry = 重试
 updates_start_failed = 无法启动更新程序。
+updates_part_update = 版本
+updates_part_kernel = 内核
+updates_part_packages = 系统软件包
 
 [tchinese]
 setup_welcome = 讓我們設定 PICO 4：語言、時區、Wi-Fi、控制器和鏡片。
@@ -1543,6 +1621,9 @@ updates_installing = 正在重新啟動進入 overpressure recovery…
 updates_failed = 未成功：%s
 updates_retry = 重試
 updates_start_failed = 無法啟動更新程式。
+updates_part_update = 版本
+updates_part_kernel = 核心
+updates_part_packages = 系統套件
 
 [thai]
 setup_welcome = มาตั้งค่า PICO 4 กัน: ภาษา เขตเวลา Wi-Fi คอนโทรลเลอร์ และเลนส์
@@ -1600,6 +1681,9 @@ updates_installing = กำลังรีสตาร์ทเข้าสู�
 updates_failed = ไม่สำเร็จ: %s
 updates_retry = ลองอีกครั้ง
 updates_start_failed = ไม่สามารถเริ่มตัวอัปเดตได้
+updates_part_update = รุ่น
+updates_part_kernel = เคอร์เนล
+updates_part_packages = แพ็กเกจของระบบ
 
 [vietnamese]
 setup_welcome = Hãy thiết lập PICO 4: ngôn ngữ, múi giờ, Wi-Fi, tay cầm và thấu kính.
@@ -1657,6 +1741,9 @@ updates_installing = Đang khởi động lại vào overpressure recovery…
 updates_failed = Không thành công: %s
 updates_retry = Thử lại
 updates_start_failed = Không thể khởi động trình cập nhật.
+updates_part_update = Phiên bản
+updates_part_kernel = Nhân hệ thống
+updates_part_packages = Các gói của hệ thống
 
 [indonesian]
 setup_welcome = Mari siapkan PICO 4 Anda: bahasa, zona waktu, Wi-Fi, kontroler, dan lensa.
@@ -1714,6 +1801,9 @@ updates_installing = Memulai ulang ke overpressure recovery…
 updates_failed = Tidak berhasil: %s
 updates_retry = Coba lagi
 updates_start_failed = Pembaru tidak dapat dimulai.
+updates_part_update = Rilis
+updates_part_kernel = Kernel
+updates_part_packages = Paket sistem
 
 [malay]
 setup_welcome = Mari sediakan PICO 4 anda: bahasa, zon waktu, Wi-Fi, pengawal dan kanta.
@@ -1771,3 +1861,6 @@ updates_installing = Memulakan semula ke overpressure recovery…
 updates_failed = Tidak berjaya: %s
 updates_retry = Cuba lagi
 updates_start_failed = Pengemas kini tidak dapat dimulakan.
+updates_part_update = Keluaran
+updates_part_kernel = Kernel
+updates_part_packages = Pakej sistem
