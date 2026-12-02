@@ -7,8 +7,9 @@
  *
  * Steam runs its own setup only on Valve's factory image; on an installed system with no saved
  * account it goes to the sign-in. These pages cover what its setup does, with the client's own
- * words where it has them: the language and time zone it offers, the network, the controllers and
- * the lens distance.
+ * words where it has them, in the order they can be done: first the controllers, hands-free (no
+ * laser can point before one is paired), then the lens distance, by the thumbstick (text may hurt
+ * to read before), then the language and time zone it offers, and the network.
  */
 #pragma once
 
@@ -21,12 +22,11 @@
 
 enum pico4_setup_page
 {
-	PICO4_SETUP_WELCOME,
+	PICO4_SETUP_CONTROLLERS,
+	PICO4_SETUP_IPD,
 	PICO4_SETUP_LANGUAGE,
 	PICO4_SETUP_TIMEZONE,
 	PICO4_SETUP_WIFI,
-	PICO4_SETUP_CONTROLLERS,
-	PICO4_SETUP_IPD,
 	PICO4_SETUP_READY,
 	PICO4_SETUP_PAGES,
 };
@@ -38,11 +38,21 @@ pico4_setup_next(enum pico4_setup_page page)
 	return page + 1 < PICO4_SETUP_PAGES ? (enum pico4_setup_page)(page + 1) : PICO4_SETUP_PAGES;
 }
 
-//! The page before @p page; the welcome page stays.
+//! The page before @p page; the first stays.
 static inline enum pico4_setup_page
 pico4_setup_back(enum pico4_setup_page page)
 {
-	return page > PICO4_SETUP_WELCOME ? (enum pico4_setup_page)(page - 1) : PICO4_SETUP_WELCOME;
+	return page > PICO4_SETUP_CONTROLLERS ? (enum pico4_setup_page)(page - 1) : PICO4_SETUP_CONTROLLERS;
+}
+
+/*!
+ * The page the setup opens on: the lens distance when both controllers are there already (paired
+ * before, switched on), else the pairing.
+ */
+static inline enum pico4_setup_page
+pico4_setup_first(bool left, bool right)
+{
+	return left && right ? PICO4_SETUP_IPD : PICO4_SETUP_CONTROLLERS;
 }
 
 /*!
@@ -219,78 +229,6 @@ pico4_setup_offset_text(int offset, char *out, size_t n)
 	snprintf(out, n, "UTC%c%02d:%02d", offset < 0 ? '-' : '+', a / 100, a % 100);
 }
 
-// -- Lists ------------------------------------------------------------------------------------------
-
-//! Rows a list page shows.
-#define PICO4_SETUP_ROWS 5
-
-// The list's place on the 1000 x 600 page, y down: rows on the left, the page arrows on the right.
-#define PICO4_SETUP_LIST_X 40.0
-#define PICO4_SETUP_LIST_Y 130.0
-#define PICO4_SETUP_LIST_W 820.0
-#define PICO4_SETUP_ROW_H 60.0
-#define PICO4_SETUP_ARROW_X 880.0
-#define PICO4_SETUP_ARROW_W 80.0
-#define PICO4_SETUP_ARROW_H 140.0
-
-//! The row of the list's page at (@p x, @p y): 0 to PICO4_SETUP_ROWS - 1, or -1.
-static inline int
-pico4_setup_hit_row(double x, double y)
-{
-	if (x < PICO4_SETUP_LIST_X || x >= PICO4_SETUP_LIST_X + PICO4_SETUP_LIST_W || y < PICO4_SETUP_LIST_Y) {
-		return -1;
-	}
-	const int row = (int)((y - PICO4_SETUP_LIST_Y) / PICO4_SETUP_ROW_H);
-	return row < PICO4_SETUP_ROWS ? row : -1;
-}
-
-//! The page arrow at (@p x, @p y): -1 up, 1 down, 0 none.
-static inline int
-pico4_setup_hit_arrow(double x, double y)
-{
-	if (x < PICO4_SETUP_ARROW_X || x >= PICO4_SETUP_ARROW_X + PICO4_SETUP_ARROW_W) {
-		return 0;
-	}
-	if (y >= PICO4_SETUP_LIST_Y && y < PICO4_SETUP_LIST_Y + PICO4_SETUP_ARROW_H) {
-		return -1;
-	}
-	const double down = PICO4_SETUP_LIST_Y + PICO4_SETUP_ROWS * PICO4_SETUP_ROW_H - PICO4_SETUP_ARROW_H;
-	return y >= down && y < down + PICO4_SETUP_ARROW_H ? 1 : 0;
-}
-
-// The lens page's two buttons: closer and wider, either side of the distance.
-#define PICO4_SETUP_IPD_Y 230.0
-#define PICO4_SETUP_IPD_H 120.0
-#define PICO4_SETUP_IPD_W 140.0
-#define PICO4_SETUP_IPD_LESS_X 180.0
-#define PICO4_SETUP_IPD_MORE_X 680.0
-
-//! The lens button at (@p x, @p y): -1 closer, 1 wider, 0 none.
-static inline int
-pico4_setup_hit_ipd(double x, double y)
-{
-	if (y < PICO4_SETUP_IPD_Y || y >= PICO4_SETUP_IPD_Y + PICO4_SETUP_IPD_H) {
-		return 0;
-	}
-	if (x >= PICO4_SETUP_IPD_LESS_X && x < PICO4_SETUP_IPD_LESS_X + PICO4_SETUP_IPD_W) {
-		return -1;
-	}
-	return x >= PICO4_SETUP_IPD_MORE_X && x < PICO4_SETUP_IPD_MORE_X + PICO4_SETUP_IPD_W ? 1 : 0;
-}
-
-// The warning below 62 mm under the buttons, in place of the range's line while it shows: its box.
-#define PICO4_SETUP_WARNING_X 180.0
-#define PICO4_SETUP_WARNING_Y 362.0
-#define PICO4_SETUP_WARNING_W 640.0
-#define PICO4_SETUP_WARNING_H 70.0
-
-static inline bool
-pico4_setup_hit_warning(double x, double y)
-{
-	return x >= PICO4_SETUP_WARNING_X && x < PICO4_SETUP_WARNING_X + PICO4_SETUP_WARNING_W && y >= PICO4_SETUP_WARNING_Y &&
-	       y < PICO4_SETUP_WARNING_Y + PICO4_SETUP_WARNING_H;
-}
-
 /*!
  * The Steam client's interface language in its `registry.vdf` (@p vdf): the first `"language"`
  * value, into @p out; false when it has none (before the client's first start).
@@ -316,29 +254,6 @@ pico4_setup_registry_language(const char *vdf, char *out, size_t n)
 	}
 	out[k] = '\0';
 	return *p == '"' && k > 0;
-}
-
-//! The page of rows that holds row @p index.
-static inline int
-pico4_setup_list_page(int index)
-{
-	return index < 0 ? 0 : index / PICO4_SETUP_ROWS;
-}
-
-//! How many pages @p count rows take; at least one.
-static inline int
-pico4_setup_list_pages(int count)
-{
-	return count <= 0 ? 1 : (count + PICO4_SETUP_ROWS - 1) / PICO4_SETUP_ROWS;
-}
-
-//! Page @p page moved by @p delta, kept within the list.
-static inline int
-pico4_setup_list_turn(int page, int delta, int count)
-{
-	int p = page + delta;
-	const int last = pico4_setup_list_pages(count) - 1;
-	return p < 0 ? 0 : p > last ? last : p;
 }
 
 // -- The lens distance --------------------------------------------------------------------------------
@@ -581,30 +496,6 @@ pico4_setup_text_chars(const char *text)
 		chars += (*p & 0xC0) != 0x80;
 	}
 	return chars;
-}
-
-// The input page's field, its show-password switch under it, and the attempt's sign.
-#define PICO4_SETUP_FIELD_X 120.0
-#define PICO4_SETUP_FIELD_Y 170.0
-#define PICO4_SETUP_FIELD_W 760.0
-#define PICO4_SETUP_FIELD_H 80.0
-#define PICO4_SETUP_SHOW_Y 270.0
-#define PICO4_SETUP_SHOW_H 50.0
-#define PICO4_SETUP_SHOW_W 320.0
-
-//! The field (1) or the show-password switch (2) at (@p x, @p y); 0 for neither.
-static inline int
-pico4_setup_hit_field(double x, double y)
-{
-	if (x >= PICO4_SETUP_FIELD_X && x < PICO4_SETUP_FIELD_X + PICO4_SETUP_FIELD_W && y >= PICO4_SETUP_FIELD_Y &&
-	    y < PICO4_SETUP_FIELD_Y + PICO4_SETUP_FIELD_H) {
-		return 1;
-	}
-	if (x >= PICO4_SETUP_FIELD_X && x < PICO4_SETUP_FIELD_X + PICO4_SETUP_SHOW_W && y >= PICO4_SETUP_SHOW_Y &&
-	    y < PICO4_SETUP_SHOW_Y + PICO4_SETUP_SHOW_H) {
-		return 2;
-	}
-	return 0;
 }
 
 // -- The Steam client's texts -------------------------------------------------------------------------

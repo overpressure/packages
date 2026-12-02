@@ -1,7 +1,7 @@
 // Copyright 2026, overpressure contributors.
 // SPDX-License-Identifier: BSL-1.0
 /*
- * Overpressure Settings' lens distance page: its layout and presets.
+ * Overpressure Settings' lens distance: the range's gate, the slider's scale and the presets.
  *
  *   cc -std=gnu11 -Isrc/xr src/xr/test_pico4_lens_panel.c -lm -o test_pico4_lens_panel
  */
@@ -24,27 +24,12 @@ static int failures;
 int
 main(void)
 {
-	// What a press hits.
-	EXPECT(pico4_panel_hit(50, 200, false) == PICO4_PANEL_MINUS);
-	EXPECT(pico4_panel_hit(750, 200, false) == PICO4_PANEL_PLUS);
-	EXPECT(pico4_panel_hit(400, 230, false) == PICO4_PANEL_SLIDER);
-	EXPECT(pico4_panel_hit(100, 350, false) == PICO4_PANEL_PRESET0);
-	EXPECT(pico4_panel_hit(300, 350, false) == PICO4_PANEL_PRESET0 + 1);
-	EXPECT(pico4_panel_hit(700, 350, false) == PICO4_PANEL_PRESET0 + 3);
-	EXPECT(pico4_panel_hit(205, 350, false) == PICO4_PANEL_NONE); // between two presets
-	EXPECT(pico4_panel_hit(780, 350, false) == PICO4_PANEL_NONE);
-	EXPECT(pico4_panel_hit(400, 100, false) == PICO4_PANEL_NONE);
-	// The warning takes the presets' row while it shows; the row above stays.
-	EXPECT(pico4_panel_hit(100, 350, true) == PICO4_PANEL_WARNING);
-	EXPECT(pico4_panel_hit(205, 350, true) == PICO4_PANEL_WARNING);
-	EXPECT(pico4_panel_hit(780, 350, true) == PICO4_PANEL_NONE);
-	EXPECT(pico4_panel_hit(50, 200, true) == PICO4_PANEL_MINUS);
-
 	// The slider's scale: PICO OS's 58 to 72 mm.
-	EXPECT(pico4_panel_slider_mm(PICO4_PANEL_SLIDER_X0) == 58.0);
-	EXPECT(pico4_panel_slider_mm(PICO4_PANEL_SLIDER_X1) == 72.0);
-	EXPECT(pico4_panel_slider_mm(0) == 58.0 && pico4_panel_slider_mm(800) == 72.0);
-	EXPECT(fabs(pico4_panel_slider_x(65.0) - (PICO4_PANEL_SLIDER_X0 + PICO4_PANEL_SLIDER_X1) / 2) < 1e-9);
+	EXPECT(pico4_panel_slider_mm(130, 130, 670) == 58.0);
+	EXPECT(pico4_panel_slider_mm(670, 130, 670) == 72.0);
+	EXPECT(pico4_panel_slider_mm(0, 130, 670) == 58.0 && pico4_panel_slider_mm(800, 130, 670) == 72.0);
+	EXPECT(fabs(pico4_panel_slider_x(65.0, 130, 670) - 400) < 1e-9);
+	EXPECT(pico4_panel_slider_mm(pico4_panel_slider_x(63.5, 200, 900), 200, 900) == 63.5);
 	EXPECT(pico4_panel_clamp(50) == 58.0 && pico4_panel_clamp(80) == 72.0 && pico4_panel_clamp(63.5) == 63.5);
 
 	// Closer than 62 mm only with the warning's box ticked; wider always goes.

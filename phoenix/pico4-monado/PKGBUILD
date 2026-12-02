@@ -23,9 +23,9 @@ pkgrel=23
 arch=(aarch64)
 url="https://monado.freedesktop.org"
 license=(BSL-1.0)
-depends=(openxr vulkan-icd-loader libusb systemd-libs dbus libcap libdrm libffi libx11 libxau libxcb
+depends=(openxr vulkan-icd-loader libusb systemd-libs dbus libcap libdrm libffi libx11 libxau libxcb librsvg
          libxdmcp wayland gcc-libs glibc opencv libbsd cairo pango fontconfig glib2)
-makedepends=(git cmake ninja eigen vulkan-headers glslang python cairo pango fontconfig)
+makedepends=(git cmake ninja eigen vulkan-headers glslang python cairo pango fontconfig librsvg)
 # Loaded at runtime (VIT); without it the HMD stays on 3DoF.
 optdepends=('pico4-basalt: 6DoF head tracking')
 provides=(openxr-runtime)
@@ -42,6 +42,7 @@ source=("monado::git+https://gitlab.freedesktop.org/monado/monado.git#commit=$_c
         pico4_passthrough.h pico4_passthrough.c pico4_roomview.h pico4-roomview.c
         pico4_lens_panel.h test_pico4_lens_panel.c pico4_settings.h overpressure-settings.cpp test_pico4_settings.c
         pico4_overlay.hpp pico4_panels.hpp pico4_pairing.h pico4_onboarding.h pico4-onboarding.cpp test_pico4_onboarding.c
+        pico4_ui.hpp pico4_ui_hits.h pico4_pair_ui.hpp pico4-headset.svg
         pico4_setup.h pico4_text.hpp test_pico4_setup.c pico4-onboarding.strings pico4-steamvr-switch.cpp
         pico4_slam.h pico4_slam.c pico4_slam_feed.h pico4_blemcu.h pico4_blemcu.c pico4_controller.h pico4_controller.c
         pico4_fusion.h pico4_fusion.c test_pico4_tracking.c test_pico4_fusion.c
@@ -90,21 +91,25 @@ sha256sums=(SKIP
             'ae0e6142841aba8f4bdccc40347f2669b06a10dabe7c4119ea074335b179ad11'
             '54aa815f0d7e4a1370b94cf1e51c3ce84c38d6bdad66d7e2a41e56ed598efbd8'
             'e160944ec154fa5caf43d2177396656c8561d1739df07510ce75c3b8ddafa3b3'
-            '175f5769b65092ccd746309d6dcf9637b430960cc895b15ff103f8455b117bed'
-            '22304e9a08ef83f9165f329ee704e342971a5d781add852af782474d320caed9'
-            '96250102f5a1a6f73ef47f973a1f8af675889b78a07b22c26fe2a945f6b27acf'
-            '051ee5e8391e842cb4b0532b0f248d1b2f283d3c9ffaf2391b1177b3cb0f7d17'
-            '9f2b2c05e15c82059cfb5a9a019ae7e66390f228ef16a2a2ae5c10d9af0fc0d8'
+            '07e474ecbbb1e3a629735c123fe83cb1c9ca7c4dedf34392e1f99e06bdbf37c2'
+            'de4add87e8b087f7e1edfaa0212b052b435e94fde9cce0a28e8e410bcfeb6264'
+            '80c9b0202f41b2435f074e9148344b1556d5044c34a85d2f352fa03309d89569'
+            '809a439466334ceebfb1064f21dd95ee97c5551a1e49bd7323ad8c7e35c9a9ef'
+            '252c66a2909b3dfc656d938fa1dd863849e535f577f4b85b74e9c1b639477b87'
             '5cbe37ce8152ace06a53c6f0bec5b9fb6b639d9d2b86c6eb47864594112f87ab'
-            '4b43cde5473deea834e49e02ca14c2fb01900d0bef88c7e6d2b6546fb56b80be'
+            '6b0d8e8479f4282bcaaaa46d0090417fa5e1ca72a03600a9b2da95cdf71f28d5'
             '7aafc2f95d382c3445c98e546f32a52464183b2b9d0e05c77398c7d011aed823'
-            '9e9f196f447f64b3177349c95a9be86343da081569b11ba002fec342db41a2dd'
-            '73a1fd1797b32116158fcda29e6754ea492a1832197f146ecbc785f0f605ed53'
-            '7e22709542acad80b192fa0cd1ecd7e533e02a33aa233cbd5c17144331e36898'
-            'fedc001568c106e488b26f2fd4418dd563351089c76af4d05c328d3cd1cf5c51'
+            '40d1f6de82e150d62fd55c2c7abfea96844fc1aaa799902add20b0535c835f2c'
+            'de7a05f2d66dbc091d610630e8753df12060e5349beb226a3f0a44ccb1033f78'
+            'b60397ec12e3d18268b642ca8683ed67d5fee7cdb744169200689486c4d19c07'
+            'c3bbe7d7186939e5cc3c912bd61c81ff920e733420447114b95ac1ca0d7dd772'
+            '2ccb5667159360c274f83b970b7bb3da8cdb383ee05c0e5672aaaccd00e010dd'
+            '420836e50fa840dceeb9f0a630d64cc18701a40376c26d7826320f8b90a9018c'
+            '4b58a623d5ebe53c2a30ed6710f25c66da8c96b2c014525fd08b479a8abbcd83'
+            'ccb6d333b26d172ac07fc2de3234883afccb2ae5ce0419cf3b067fe971d12372'
             '4104d15d75e3dff32b8edf5779b9a73cacd85e5a36d6bd1a8c23f928889a3cc6'
-            'c282f2979f0785017a988bd439b928a733625b27417d3024e1d28f66531c91f1'
-            'b66dc9d2a28e245a6ebe7ed546e32a172e963f709bb4afe72c4bf815adce2b64'
+            '374bd56d373143725b3a6db79f284a40350a1017eb631f63d4e8d3cd41ef20b2'
+            '88f2c74f8fb72878f7ba98d5c5007e6c639fe8ef7a078a546c1101e5b48c26ca'
             'cc727edbad724f50656255313d81ebc56dc6c168bbe05f10f8c57cfecd3829a4'
             '1e216b8317b7dcbdefb623a59dedf67ab580ffcfcd5b671a5420e777ce88aea9'
             '58f7dba6fbdb8473b6efffd4a31ce4ce32fd485d499355802ca850923e0bcfd6'
@@ -253,11 +258,11 @@ build() {
     pico4_cam.c pico4_station.c pico4_ssc.c -lpthread
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -o pico4-roomview pico4-roomview.c -lvulkan -ldl -lm
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -isystem monado/src/external/openvr_includes \
-    $(pkg-config --cflags pangocairo fontconfig) -o overpressure-settings overpressure-settings.cpp \
-    $(pkg-config --libs pangocairo fontconfig) -lcairo -lvulkan -ldl -lm
+    $(pkg-config --cflags pangocairo fontconfig librsvg-2.0) -o overpressure-settings overpressure-settings.cpp \
+    $(pkg-config --libs pangocairo fontconfig librsvg-2.0) -lcairo -lvulkan -ldl -lm
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -isystem monado/src/external/openvr_includes \
-    $(pkg-config --cflags pangocairo fontconfig) -o pico4-onboarding pico4-onboarding.cpp \
-    $(pkg-config --libs pangocairo fontconfig) -lcairo -lvulkan -ldl -lm
+    $(pkg-config --cflags pangocairo fontconfig librsvg-2.0) -o pico4-onboarding pico4-onboarding.cpp \
+    $(pkg-config --libs pangocairo fontconfig librsvg-2.0) -lcairo -lvulkan -ldl -lm
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -isystem monado/src/external/openvr_includes \
     -o pico4-steamvr-switch pico4-steamvr-switch.cpp -lcairo -lvulkan -ldl -lm
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -isystem /usr/include/eigen3 -o pico4-ctrack-replay \
@@ -286,6 +291,8 @@ package() {
   ln -s /opt/steamvr/resources/input/default_pico_controller_remapping.json "$input/default_pico_controller_remapping.json"
   install -Dm755 overpressure-settings pico4-onboarding pico4-steamvr-switch -t "$pkgdir/usr/bin"
   install -Dm644 pico4-onboarding.strings "$pkgdir/usr/share/pico4/onboarding.strings"
+  # The headset's picture on the panels (the overpressure client's art for it).
+  install -Dm644 pico4-headset.svg "$pkgdir/usr/share/pico4/headset.svg"
   install -Dm755 pico4-openxr-pose pico4-openxr-display pico4-cam pico4-ctrack-replay pico4-roomview -t "$pkgdir/usr/bin"
   # The loader's system-wide active runtime.
   install -dm755 "$pkgdir/etc/openxr/1"

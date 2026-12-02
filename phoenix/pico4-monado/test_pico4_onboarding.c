@@ -1,7 +1,7 @@
 // Copyright 2026, overpressure contributors.
 // SPDX-License-Identifier: BSL-1.0
 /*
- * The setup panel's buttons and the controllers' pairing.
+ * The controllers' pairing, as the setup's first step and the settings' panel in front use it.
  *
  *   cc -std=gnu11 -Isrc/xr src/xr/test_pico4_onboarding.c -o test_pico4_onboarding
  */
@@ -57,14 +57,6 @@ main(void)
 	EXPECT(pico4_pairing_parse_status("left disconnected\nright connected TESTSERIAL0000002", &left, &right));
 	EXPECT(!left && right);
 	EXPECT(!pico4_pairing_parse_status("error request", &left, &right));
-
-	// The buttons: Pair only when shown.
-	EXPECT(pico4_tour_hit(100, 500, false) == PICO4_TOUR_SKIP);
-	EXPECT(pico4_tour_hit(450, 500, true) == PICO4_TOUR_PAIR);
-	EXPECT(pico4_tour_hit(450, 500, false) == PICO4_TOUR_NONE);
-	EXPECT(pico4_tour_hit(800, 520, false) == PICO4_TOUR_NEXT);
-	EXPECT(pico4_tour_hit(800, 300, false) == PICO4_TOUR_NONE);
-	EXPECT(pico4_tour_hit(320, 500, true) == PICO4_TOUR_NONE); // between Skip and Pair
 
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);

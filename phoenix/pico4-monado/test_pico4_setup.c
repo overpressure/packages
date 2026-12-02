@@ -21,10 +21,16 @@ static int failures;
 static void
 test_pages(void)
 {
-	EXPECT(pico4_setup_next(PICO4_SETUP_WELCOME) == PICO4_SETUP_LANGUAGE);
+	// First what needs no laser and no sharp sight: the controllers, the lenses; then the rest.
+	EXPECT(pico4_setup_next(PICO4_SETUP_CONTROLLERS) == PICO4_SETUP_IPD);
+	EXPECT(pico4_setup_next(PICO4_SETUP_IPD) == PICO4_SETUP_LANGUAGE);
+	EXPECT(pico4_setup_next(PICO4_SETUP_WIFI) == PICO4_SETUP_READY);
 	EXPECT(pico4_setup_next(PICO4_SETUP_READY) == PICO4_SETUP_PAGES);
-	EXPECT(pico4_setup_back(PICO4_SETUP_LANGUAGE) == PICO4_SETUP_WELCOME);
-	EXPECT(pico4_setup_back(PICO4_SETUP_WELCOME) == PICO4_SETUP_WELCOME);
+	EXPECT(pico4_setup_back(PICO4_SETUP_LANGUAGE) == PICO4_SETUP_IPD);
+	EXPECT(pico4_setup_back(PICO4_SETUP_CONTROLLERS) == PICO4_SETUP_CONTROLLERS);
+	EXPECT(pico4_setup_first(false, false) == PICO4_SETUP_CONTROLLERS);
+	EXPECT(pico4_setup_first(true, false) == PICO4_SETUP_CONTROLLERS);
+	EXPECT(pico4_setup_first(true, true) == PICO4_SETUP_IPD);
 	// Before the first sign-in, until finished once; never on a headset someone signed in on.
 	EXPECT(pico4_setup_starts(false, false));
 	EXPECT(!pico4_setup_starts(false, true));
@@ -59,27 +65,6 @@ test_tables(void)
 }
 
 static void
-test_lists(void)
-{
-	EXPECT(pico4_setup_list_pages(0) == 1);
-	EXPECT(pico4_setup_list_pages(PICO4_SETUP_ROWS) == 1);
-	EXPECT(pico4_setup_list_pages(PICO4_SETUP_ROWS + 1) == 2);
-	EXPECT(pico4_setup_list_page(PICO4_SETUP_ROWS) == 1);
-	EXPECT(pico4_setup_list_turn(0, -1, 31) == 0);
-	EXPECT(pico4_setup_list_turn(4, 1, 31) == 5);
-	EXPECT(pico4_setup_list_turn(6, 1, 31) == 6); // the last of 7
-	// Rows above the page's note (y 440) and the buttons, arrows beside them.
-	EXPECT(PICO4_SETUP_LIST_Y + PICO4_SETUP_ROWS * PICO4_SETUP_ROW_H <= 440.0);
-	EXPECT(pico4_setup_hit_row(100, PICO4_SETUP_LIST_Y + 1) == 0);
-	EXPECT(pico4_setup_hit_row(100, PICO4_SETUP_LIST_Y + PICO4_SETUP_ROW_H * (PICO4_SETUP_ROWS - 1) + 1) == PICO4_SETUP_ROWS - 1);
-	EXPECT(pico4_setup_hit_row(100, PICO4_SETUP_LIST_Y + PICO4_SETUP_ROW_H * PICO4_SETUP_ROWS + 1) == -1);
-	EXPECT(pico4_setup_hit_row(900, PICO4_SETUP_LIST_Y + 1) == -1);
-	EXPECT(pico4_setup_hit_arrow(900, PICO4_SETUP_LIST_Y + 10) == -1);
-	EXPECT(pico4_setup_hit_arrow(900, PICO4_SETUP_LIST_Y + PICO4_SETUP_ROWS * PICO4_SETUP_ROW_H - 10) == 1);
-	EXPECT(pico4_setup_hit_arrow(100, PICO4_SETUP_LIST_Y + 10) == 0);
-}
-
-static void
 test_ipd(void)
 {
 	EXPECT(pico4_setup_ipd_step(6348, 0) == 6350);
@@ -95,15 +80,9 @@ test_ipd(void)
 	EXPECT(pico4_setup_ipd_gate(6050, 6000, false, &refused) == 6050 && refused);
 	EXPECT(pico4_setup_ipd_gate(6050, 6100, false, &refused) == 6100 && !refused);
 	EXPECT(pico4_setup_ipd_gate(6200, 6150, true, &refused) == 6150 && !refused);
-	EXPECT(pico4_setup_hit_warning(PICO4_SETUP_WARNING_X + 1, PICO4_SETUP_WARNING_Y + 1));
-	EXPECT(!pico4_setup_hit_warning(PICO4_SETUP_WARNING_X - 1, PICO4_SETUP_WARNING_Y + 1));
-	EXPECT(!pico4_setup_hit_warning(500, PICO4_SETUP_IPD_Y + 1));
 	EXPECT(pico4_setup_parse_ipd("63.48\n") == 6348);
 	EXPECT(pico4_setup_parse_ipd("error") == -1);
 	EXPECT(pico4_setup_parse_ipd("9.0") == -1);
-	EXPECT(pico4_setup_hit_ipd(PICO4_SETUP_IPD_LESS_X + 1, PICO4_SETUP_IPD_Y + 1) == -1);
-	EXPECT(pico4_setup_hit_ipd(PICO4_SETUP_IPD_MORE_X + 1, PICO4_SETUP_IPD_Y + 1) == 1);
-	EXPECT(pico4_setup_hit_ipd(500, PICO4_SETUP_IPD_Y + 1) == 0);
 }
 
 static void
@@ -171,11 +150,6 @@ test_joining(void)
 	EXPECT(strcmp(text, "xxxxxxx") == 0);
 	EXPECT(!pico4_setup_text_input(text, sizeof(text), "\xE2\x82\xAC") && strcmp(text, "xxxxxxx") == 0);
 
-	// The field and the show-password switch under it.
-	EXPECT(pico4_setup_hit_field(PICO4_SETUP_FIELD_X + 10, PICO4_SETUP_FIELD_Y + 10) == 1);
-	EXPECT(pico4_setup_hit_field(PICO4_SETUP_FIELD_X + 10, PICO4_SETUP_SHOW_Y + 10) == 2);
-	EXPECT(pico4_setup_hit_field(PICO4_SETUP_FIELD_X - 1, PICO4_SETUP_FIELD_Y + 10) == 0);
-	EXPECT(pico4_setup_hit_field(PICO4_SETUP_FIELD_X + PICO4_SETUP_SHOW_W + 1, PICO4_SETUP_SHOW_Y + 10) == 0);
 }
 
 static void
@@ -243,7 +217,6 @@ main(void)
 {
 	test_pages();
 	test_tables();
-	test_lists();
 	test_ipd();
 	test_networks();
 	test_joining();

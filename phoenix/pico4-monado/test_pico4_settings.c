@@ -6,6 +6,7 @@
  */
 #include "pico4_pairing.h"
 #include "pico4_settings.h"
+#include "pico4_ui_hits.h"
 
 #include <stdio.h>
 
@@ -22,29 +23,26 @@ static int failures;
 int
 main(void)
 {
-	// The menu: one entry per page, nothing between or below them, nothing on the page side.
-	EXPECT(pico4_settings_menu_hit(100, 120) == PICO4_SETTINGS_LENSES);
-	EXPECT(pico4_settings_menu_hit(100, 200) == PICO4_SETTINGS_CONTROLLERS);
-	EXPECT(pico4_settings_menu_hit(100, 280) == PICO4_SETTINGS_UPDATES);
-	EXPECT(pico4_settings_menu_hit(100, 180) == PICO4_SETTINGS_NONE);
-	EXPECT(pico4_settings_menu_hit(100, 256) == PICO4_SETTINGS_NONE);
-	EXPECT(pico4_settings_menu_hit(100, 360) == PICO4_SETTINGS_NONE);
-	EXPECT(PICO4_SETTINGS_ENTRY_Y + PICO4_SETTINGS_PAGES * PICO4_SETTINGS_ENTRY_STEP <= PICO4_SETTINGS_H);
-	EXPECT(pico4_settings_menu_hit(100, 60) == PICO4_SETTINGS_NONE);
-	EXPECT(pico4_settings_menu_hit(400, 120) == PICO4_SETTINGS_NONE);
-	// Both pages fit beside the menu.
-	EXPECT(PICO4_SETTINGS_PAGE_X + PICO4_PANEL_W <= PICO4_SETTINGS_W);
-	EXPECT(PICO4_SETTINGS_PAGE_Y + PICO4_PANEL_H <= PICO4_SETTINGS_H);
-	EXPECT(PICO4_CONTROLLERS_PAIR_X + PICO4_CONTROLLERS_PAIR_W <= PICO4_CONTROLLERS_W);
+	// The tab's home and its four pages.
+	EXPECT(PICO4_SETTINGS_HOME == 0 && PICO4_SETTINGS_PAGES == 5);
 
-	// A hand's Pair button only where it is shown; Close only on the panel in front.
-	EXPECT(pico4_controllers_hit(600, 40, true, true, false) == PICO4_CONTROLLERS_PAIR_LEFT);
-	EXPECT(pico4_controllers_hit(600, 140, true, true, false) == PICO4_CONTROLLERS_PAIR_RIGHT);
-	EXPECT(pico4_controllers_hit(600, 40, false, true, false) == PICO4_CONTROLLERS_NONE);
-	EXPECT(pico4_controllers_hit(600, 92, true, true, false) == PICO4_CONTROLLERS_NONE); // between the rows
-	EXPECT(pico4_controllers_hit(300, 40, true, true, false) == PICO4_CONTROLLERS_NONE);
-	EXPECT(pico4_controllers_hit(600, 440, false, false, true) == PICO4_CONTROLLERS_CLOSE);
-	EXPECT(pico4_controllers_hit(600, 440, false, false, false) == PICO4_CONTROLLERS_NONE);
+	// The About page's versions: the image's version file, and a package's from pacman's database.
+	char v[64];
+	const char *file = "version=2026.12.0b1\ncommit=2026.12.0b0-13-g8b9e107\nkernel=phoenix/7.2-11\npackages=2026.12.1\n";
+	EXPECT(pico4_about_value(file, "kernel", v, sizeof(v)) && strcmp(v, "phoenix/7.2-11") == 0);
+	EXPECT(pico4_about_value(file, "packages", v, sizeof(v)) && strcmp(v, "2026.12.1") == 0);
+	EXPECT(pico4_about_value(file, "version", v, sizeof(v)) && strcmp(v, "2026.12.0b1") == 0);
+	EXPECT(!pico4_about_value(file, "flavour", v, sizeof(v)));
+	EXPECT(!pico4_about_value(file, "kern", v, sizeof(v))); // a key is the whole name before =
+	EXPECT(pico4_about_package("pico4-monado-25.1.0-23", "pico4-monado", v, sizeof(v)) && strcmp(v, "25.1.0-23") == 0);
+	EXPECT(pico4_about_package("deckard-mesa-linux-aarch64-1:26.1.6-1", "deckard-mesa-linux-aarch64", v, sizeof(v)) &&
+	       strcmp(v, "1:26.1.6-1") == 0);
+	EXPECT(!pico4_about_package("pico4-monado-debug-25.1.0-23", "pico4-monado", v, sizeof(v)));
+	EXPECT(!pico4_about_package("steamvr-2.9.4-1", "pico4-monado", v, sizeof(v)));
+	// SteamVR's: a version that starts with a letter (Valve's revision).
+	EXPECT(pico4_about_package("deckard-steamvr-rel-r25358740+fefbdc82-1", "deckard-steamvr-rel", v, sizeof(v)) &&
+	       strcmp(v, "r25358740+fefbdc82-1") == 0);
+	EXPECT(!pico4_about_package("deckard-steamvr-session-1.6.1-8", "deckard-steamvr", v, sizeof(v)));
 
 	// In front of the wearer: no controller, no pairing, the setup over, after the wait.
 	EXPECT(pico4_settings_rescue(false, true, false, false, 0, 25, PICO4_PAIRING_WAIT_S));
@@ -114,12 +112,21 @@ main(void)
 	char cut[8];
 	EXPECT(!pico4_json_field("{\"title\": \"no end", "title", cut, sizeof(cut)));
 	EXPECT(pico4_json_field("{\"title\": \"a long title\"}", "title", cut, sizeof(cut)) && strcmp(cut, "a long ") == 0);
-	// The button fits on the page, and only where it is shown.
-	EXPECT(PICO4_UPDATES_BUTTON_Y + PICO4_UPDATES_BUTTON_H <= PICO4_PANEL_H);
-	EXPECT(PICO4_UPDATES_BUTTON_X >= 0);
-	EXPECT(pico4_updates_hit(PICO4_UPDATES_BUTTON_X + 10, PICO4_UPDATES_BUTTON_Y + 10, true));
-	EXPECT(!pico4_updates_hit(PICO4_UPDATES_BUTTON_X + 10, PICO4_UPDATES_BUTTON_Y + 10, false));
-	EXPECT(!pico4_updates_hit(PICO4_UPDATES_BUTTON_X - 10, PICO4_UPDATES_BUTTON_Y + 10, true));
+
+	// The panels' controls: where the last drawing put them, the top one first, a list's rows cut to its window.
+	struct pico4_hits h;
+	pico4_hits_clear(&h);
+	EXPECT(pico4_hits_add(&h, 1, 100, 100, 200, 72));
+	EXPECT(pico4_hits_add(&h, 2, 150, 120, 50, 20)); // drawn over the first
+	EXPECT(pico4_hits_at(&h, 160, 125) == 2 && pico4_hits_at(&h, 110, 110) == 1 && pico4_hits_at(&h, 90, 110) == PICO4_HIT_NONE);
+	pico4_hits_clip(&h, 200, 400);
+	EXPECT(!pico4_hits_add(&h, 3, 0, 100, 500, 80)); // scrolled above the window
+	EXPECT(pico4_hits_add(&h, 4, 0, 360, 500, 80));  // half in it: only that half is a row
+	EXPECT(pico4_hits_at(&h, 10, 390) == 4 && pico4_hits_at(&h, 10, 410) == PICO4_HIT_NONE);
+	// The thumbstick scrolls a list by rows, never past its ends; a chosen row comes into view.
+	EXPECT(pico4_list_scroll(0, 1, 4, 31) == 1 && pico4_list_scroll(0, -1, 4, 31) == 0 && pico4_list_scroll(27, 1, 4, 31) == 27);
+	EXPECT(pico4_list_scroll(0, 1, 4, 3) == 0); // fewer rows than the window
+	EXPECT(pico4_list_reveal(0, 10, 4, 31) == 7 && pico4_list_reveal(8, 3, 4, 31) == 3 && pico4_list_reveal(2, 4, 4, 31) == 2);
 
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);

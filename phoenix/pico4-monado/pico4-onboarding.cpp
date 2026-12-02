@@ -4,25 +4,33 @@
  * pico4-onboarding: the first-run setup in the headset (docs/session.md#first-run-setup).
  *
  * Steam runs its own setup only on Valve's factory image; on an installed system with no saved
- * account it goes to the sign-in. This is the PICO 4's, before the first sign-in, once: Steam's
- * welcome, its language (the client restarts in it) and time zone (the system's), Wi-Fi, the
- * controllers and the lens distance, in the chosen language: the client's own words where it has
- * them, ours otherwise (pico4_setup.h, pico4-onboarding.strings). Finishing or skipping it leaves
- * ~/.local/share/pico4/setup-done; after that it exits at once, and overpressure-settings has the
- * lenses and the controllers.
+ * account it goes to the sign-in. This is the PICO 4's, before the first sign-in, once, in the
+ * overpressure client's look (pico4_ui.hpp) and in the order it can be done:
  *
- * With no controller connected 20 s after the start, the laser cannot reach the panel: the station
- * listens for one controller after the other, through the driver's pairing socket
- * (pico4_station.h), while the panel says what to press. With one controller connected, its laser
- * pairs the other.
+ * 1. The controllers, hands-free: no laser can point before one is paired, so the station listens
+ *    as soon as the setup shows, for one controller after the other, through the driver's pairing
+ *    socket (pico4_station.h), while the page shows which two buttons to hold (pico4_pair_ui.hpp).
+ *    With one there, its laser may go on with one; with both, the lenses follow by themselves. Both
+ *    paired already: the setup starts at the lenses.
+ * 2. The lens distance, by the thumbstick (left and right): text may hurt to read before, so a
+ *    pattern that is sharp at the right distance, the distance large, and buttons too large to miss.
+ * 3. Steam's language (the client restarts in it) and time zone (the system's), Wi-Fi, done; their
+ *    lists scroll with the thumbstick.
+ *
+ * In the chosen language: the client's own words where it has them, ours otherwise (pico4_setup.h,
+ * pico4-onboarding.strings). Finishing it leaves ~/.local/share/pico4/setup-done; after that it
+ * exits at once, and overpressure-settings has the lenses and the controllers.
  *
  *   pico4-onboarding [--render DIR [LANGUAGE]]
  *
  * --render draws every page into DIR as PNG files, without SteamVR, in LANGUAGE (Steam's name).
  */
+#include "pico4_lens_panel.h"
 #include "pico4_onboarding.h"
+#include "pico4_pair_ui.hpp"
 #include "pico4_pairing.h"
 #include "pico4_panels.hpp"
+#include "pico4_ui.hpp"
 
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -34,6 +42,7 @@ namespace {
 
 using namespace pico4_overlay;
 using namespace pico4_panels;
+using namespace pico4_ui;
 
 volatile sig_atomic_t g_stop;
 
@@ -151,8 +160,8 @@ struct Job
 struct Setup
 {
 	bool active = false; //!< the setup's pages are up (once the driver said where the controllers are)
-	enum pico4_setup_page page = PICO4_SETUP_WELCOME;
-	int list_page = 0;
+	enum pico4_setup_page page = PICO4_SETUP_CONTROLLERS;
+	int first = 0; //!< the list's first row shown (the thumbstick scrolls it)
 	int language = 0;
 	int zone = 0;
 	std::vector<pico4_setup_network> nets;
@@ -172,10 +181,10 @@ struct Setup
 	int ipd = -1, ipd_target = -1;
 	bool ipd_warning = false;   //!< the warning below 62 mm shows (pico4_setup_ipd_gate)
 	bool ipd_confirmed = false; //!< its box is ticked, until the page is entered again
-	bool pressed_warning = false;
+	bool ipd_drag = false;      //!< the slider is held
+	double slider_x0 = 0, slider_x1 = 1; //!< the slider's ends, as last drawn
 	std::string message;   //!< a page's note (the language's restart, a failure)
 	bool message_error = false;
-	int pressed_row = -1, pressed_arrow = 0, pressed_ipd = 0, pressed_field = 0;
 	double next_scan = 0;
 	Job language_job, zone_job, scan_job, connect_job, ipd_job, radio_job, forget_job;
 };
@@ -186,102 +195,41 @@ struct State
 	bool known = false;     //!< The driver answered a status.
 	bool left = false, right = false;
 	int pairing = 0;        //!< The hand being paired: 1 left, 2 right.
+	double pairing_at = 0;  //!< when the station began to listen
 	int last_hands_free = 0;
-	bool hands_free = false; //!< Pairing started because no controller was there.
+	double both_at = 0;     //!< when both controllers were first there on the pairing page
 	std::string message;
-	int pressed = PICO4_TOUR_NONE;
+	struct pico4_hits hits; //!< the panel's controls, as last drawn
+	int hover = PICO4_HIT_NONE, pressed = PICO4_HIT_NONE;
 	Setup setup;
 };
 
 // -- Drawing --------------------------------------------------------------------------------------
 
-constexpr double kTextX = 60, kTextW = PICO4_TOUR_W - 120;
-
-void
-background(cairo_t *c)
+//! The controls, as their boxes register while a page draws (pico4_ui_hits.h).
+enum Id
 {
-	cairo_set_source_rgb(c, 0.11, 0.12, 0.14);
-	cairo_paint(c);
-}
+	kBack = 1,
+	kNext,
+	kMiddle,  //!< Refresh, or Turn on Wi-Fi
+	kOne,     //!< go on with one controller
+	kField,
+	kShowPassword,
+	kLensMinus,
+	kLensPlus,
+	kLensSlider,
+	kLensWarning,
+	kRow0 = 100, //!< a list's row by its index
+};
 
-//! The page's title on one line: smaller where it would not fit (a network's name in a sentence).
-void
-title(cairo_t *c, const std::string &text)
-{
-	cairo_set_source_rgb(c, 1, 1, 1);
-	double size = 44;
-	while (size > 30 && pico4_text::draw(c, text, kTextX, 40, kTextW, size, true, pico4_text::kStart, true) > size * 1.5) {
-		size -= 2;
-	}
-	pico4_text::line(c, text, kTextX, 40 + (44 - size) / 2, kTextW, size, true);
-}
+constexpr double kSide = pico4_ui::kSide;
+//! A list's window: four rows between the top bar and the footer.
+constexpr int kListRows = 4;
+constexpr double kListY = pico4_ui::kTopbarH + 24, kListH = kListRows * pico4_ui::kRowH;
+//! Seconds the pairing page shows both controllers before the lenses come.
+constexpr double kBothShown = 1.6;
 
-void
-button(cairo_t *c, double x, const std::string &label, bool pressed, bool primary)
-{
-	rounded(c, x, PICO4_TOUR_BUTTON_Y, PICO4_TOUR_BUTTON_W, PICO4_TOUR_BUTTON_H, 16);
-	if (pressed) {
-		cairo_set_source_rgb(c, 0.20, 0.44, 0.72);
-	} else if (primary) {
-		cairo_set_source_rgb(c, 0.16, 0.36, 0.60);
-	} else {
-		cairo_set_source_rgb(c, 0.22, 0.24, 0.27);
-	}
-	cairo_fill(c);
-	cairo_set_source_rgb(c, 1, 1, 1);
-	const double h = pico4_text::draw(c, label, x + 10, 0, PICO4_TOUR_BUTTON_W - 20, 28, true, pico4_text::kCenter, true);
-	pico4_text::draw(c, label, x + 10, PICO4_TOUR_BUTTON_Y + (PICO4_TOUR_BUTTON_H - h) / 2, PICO4_TOUR_BUTTON_W - 20, 28,
-	                 true, pico4_text::kCenter);
-}
-
-//! A paragraph from @p y down; returns the next y.
-double
-paragraph(cairo_t *c, const std::string &text, double y, double size)
-{
-	return y + pico4_text::draw(c, text, kTextX, y, kTextW, size, false) + size * 0.5;
-}
-
-//! The controllers' state, what to press and the pairing's note, from @p y down.
-double
-controllers(cairo_t *c, const State &s, const Texts &t, double y)
-{
-	for (int hand = 1; hand <= 2; hand++) {
-		const bool on = hand == 1 ? s.left : s.right;
-		const std::string state = !s.known ? "..." : on ? t.our("controller_connected")
-		                                     : s.pairing == hand ? t.our("controller_waiting")
-		                                                          : t.our("controller_missing");
-		cairo_set_source_rgb(c, on ? 0.55 : 0.95, on ? 0.85 : 0.75, on ? 0.55 : 0.45);
-		y = paragraph(c, fill(t.our(hand == 1 ? "controller_left" : "controller_right"), state), y, 30);
-	}
-	y += 6;
-	cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-	const int pair_hand = pico4_pairing_missing(s.left, s.right);
-	if (s.pairing != 0) {
-		y = paragraph(c, t.our(s.pairing == 1 ? "controller_pair_left" : "controller_pair_right"), y, 28);
-		y = paragraph(c, t.our("controller_pair_how"), y, 28);
-	} else if (s.left && s.right) {
-		y = paragraph(c, t.our("controllers_both"), y, 28);
-	} else if (pair_hand != 0) {
-		y = paragraph(c, t.our(pair_hand == 1 ? "controller_point_left" : "controller_point_right"), y, 28);
-	}
-	return y;
-}
-
-void
-note(cairo_t *c, const std::string &text, bool error)
-{
-	if (text.empty()) {
-		return;
-	}
-	if (error) {
-		cairo_set_source_rgb(c, 0.95, 0.55, 0.45);
-	} else {
-		cairo_set_source_rgb(c, 0.60, 0.80, 0.95);
-	}
-	pico4_text::line(c, text, kTextX, 440, kTextW, 24, false);
-}
-
-//! The list's count of rows on @p page.
+//! The list's count of rows on the page.
 int
 list_count(const Setup &u)
 {
@@ -294,108 +242,6 @@ list_count(const Setup &u)
 	}
 }
 
-void
-arrows(cairo_t *c, const Setup &u, int count)
-{
-	const int pages = pico4_setup_list_pages(count);
-	if (pages <= 1) {
-		return;
-	}
-	const double down_y = PICO4_SETUP_LIST_Y + PICO4_SETUP_ROWS * PICO4_SETUP_ROW_H - PICO4_SETUP_ARROW_H;
-	for (int d : {-1, 1}) {
-		const bool can = d < 0 ? u.list_page > 0 : u.list_page < pages - 1;
-		const double y = d < 0 ? PICO4_SETUP_LIST_Y : down_y;
-		rounded(c, PICO4_SETUP_ARROW_X, y, PICO4_SETUP_ARROW_W, PICO4_SETUP_ARROW_H, 14);
-		if (u.pressed_arrow == d) {
-			cairo_set_source_rgb(c, 0.20, 0.44, 0.72);
-		} else {
-			cairo_set_source_rgb(c, 0.22, 0.24, 0.27);
-		}
-		cairo_fill(c);
-		cairo_set_source_rgba(c, 1, 1, 1, can ? 1 : 0.3);
-		const double cx = PICO4_SETUP_ARROW_X + PICO4_SETUP_ARROW_W / 2, cy = y + PICO4_SETUP_ARROW_H / 2;
-		cairo_move_to(c, cx - 18, cy - 9 * d);
-		cairo_line_to(c, cx + 18, cy - 9 * d);
-		cairo_line_to(c, cx, cy + 12 * d);
-		cairo_close_path(c);
-		cairo_fill(c);
-	}
-	char text[32];
-	snprintf(text, sizeof(text), "%d / %d", u.list_page + 1, pages);
-	cairo_set_source_rgb(c, 0.65, 0.67, 0.70);
-	pico4_text::draw(c, text, PICO4_SETUP_ARROW_X - 10, PICO4_SETUP_LIST_Y + 160, PICO4_SETUP_ARROW_W + 20, 20, false,
-	                 pico4_text::kCenter);
-}
-
-//! Signal bars (0-4) at (@p x, @p y): four rising bars, the strong ones lit.
-void
-signal_bars(cairo_t *c, double x, double y, int bars)
-{
-	for (int b = 0; b < 4; b++) {
-		const double h = 6 + b * 5;
-		cairo_rectangle(c, x + b * 8, y + 22 - h, 5, h);
-		cairo_set_source_rgba(c, 1, 1, 1, b < bars ? 0.95 : 0.25);
-		cairo_fill(c);
-	}
-}
-
-//! A padlock at (@p x, @p y), for a network that asks for a password.
-void
-padlock(cairo_t *c, double x, double y)
-{
-	cairo_set_source_rgba(c, 1, 1, 1, 0.85);
-	cairo_set_line_width(c, 2.5);
-	cairo_arc_negative(c, x + 8, y + 9, 5, 0, M_PI);
-	cairo_stroke(c);
-	rounded(c, x, y + 9, 16, 12, 2);
-	cairo_fill(c);
-}
-
-/*!
- * One list row: highlighted when chosen, its main text, under it a smaller @p sub line, at the
- * right a smaller @p side text, and for a network its signal and its lock.
- */
-void
-row(cairo_t *c, int r, const std::string &main, const std::string &sub, const std::string &side, bool chosen,
-    bool pressed, int bars = -1, bool lock = false)
-{
-	const double y = PICO4_SETUP_LIST_Y + r * PICO4_SETUP_ROW_H;
-	rounded(c, PICO4_SETUP_LIST_X, y + 3, PICO4_SETUP_LIST_W, PICO4_SETUP_ROW_H - 6, 10);
-	if (pressed) {
-		cairo_set_source_rgb(c, 0.20, 0.44, 0.72);
-	} else if (chosen) {
-		cairo_set_source_rgb(c, 0.16, 0.36, 0.60);
-	} else {
-		cairo_set_source_rgb(c, 0.17, 0.18, 0.21);
-	}
-	cairo_fill(c);
-	double right = PICO4_SETUP_LIST_X + PICO4_SETUP_LIST_W - 16;
-	if (lock) {
-		right -= 16;
-		padlock(c, right, y + 17);
-		right -= 12;
-	}
-	if (bars >= 0) {
-		right -= 29;
-		signal_bars(c, right, y + 16, bars);
-		right -= 12;
-	}
-	const double side_w = side.empty() ? 0 : 260;
-	if (!side.empty()) {
-		cairo_set_source_rgb(c, 0.75, 0.78, 0.82);
-		pico4_text::line(c, side, right - side_w, y + 19, side_w, 19, false, false);
-	}
-	const double x = PICO4_SETUP_LIST_X + 20, w = right - side_w - 10 - x;
-	cairo_set_source_rgb(c, 1, 1, 1);
-	if (sub.empty()) {
-		pico4_text::line(c, main, x, y + 14, w, 25, chosen, false);
-	} else {
-		pico4_text::line(c, main, x, y + 6, w, 23, chosen, false);
-		cairo_set_source_rgb(c, 0.75, 0.78, 0.82);
-		pico4_text::line(c, sub, x, y + 34, w, 17, false, false);
-	}
-}
-
 //! Whether the input page's text can be sent: a name for a hidden network, a usable password.
 bool
 entry_ok(const Setup &u)
@@ -403,39 +249,256 @@ entry_ok(const Setup &u)
 	return u.wifi == PICO4_WIFI_NAME ? u.entry[0] != '\0' : pico4_setup_password_ok(u.entry, u.hidden && !u.secured);
 }
 
-//! The attempt's sign, centred at (@p x, @p y): a turning arc while joining, a tick, or a cross.
+//! The page's top bar: its title, its step as the line under it, and how its thumbstick works.
 void
-join_sign(cairo_t *c, enum pico4_setup_wifi_step step, double x, double y, double since)
+page_top(cairo_t *c, const Frame &f, const Texts &t, const Setup &u, const std::string &title, const std::string &crumb = "",
+         int back_id = PICO4_HIT_NONE)
 {
-	cairo_new_path(c); // no line from where the text before ended
-	cairo_set_line_width(c, 9);
-	cairo_set_line_cap(c, CAIRO_LINE_CAP_ROUND);
-	if (step == PICO4_WIFI_JOINING) {
-		cairo_set_source_rgba(c, 1, 1, 1, 0.15);
-		cairo_arc(c, x, y, 44, 0, 2 * M_PI);
-		cairo_stroke(c);
-		const double a = std::fmod(since * 1.6, 1.0) * 2 * M_PI; // a turn in 0.6 s
-		cairo_set_source_rgb(c, 0.40, 0.65, 0.95);
-		cairo_arc(c, x, y, 44, a, a + 1.6);
-		cairo_stroke(c);
+	const double progress = (u.page + 1.0) / PICO4_SETUP_PAGES;
+	const bool list = list_count(u) > kListRows;
+	const std::string hint = u.page == PICO4_SETUP_IPD ? t.our("thumb_lr") : list ? t.our("thumb_scroll") : "";
+	char step[16], pages[16];
+	snprintf(step, sizeof(step), "%d", u.page + 1);
+	snprintf(pages, sizeof(pages), "%d", PICO4_SETUP_PAGES);
+	topbar(c, f, title, crumb, back_id, hint.empty() ? kIcons : u.page == PICO4_SETUP_IPD ? kStick : kStickV,
+	       hint.empty() ? fill(fill(t.our("step_of"), step), pages) : hint, progress);
+}
+
+//! A list row's frame: chosen, hovered, the line above it; its box registered.
+void
+list_row(cairo_t *c, const Frame &f, int index, double y, bool chosen, bool first_shown)
+{
+	const int id = kRow0 + index;
+	const double x = kSide, w = PICO4_TOUR_W - 2 * kSide;
+	if (chosen) {
+		set(c, kSelected);
+		cairo_rectangle(c, x, y, w, kRowH);
+		cairo_fill(c);
+	} else if (f.hover == id || f.pressed == id) {
+		set(c, kHover);
+		cairo_rectangle(c, x, y, w, kRowH);
+		cairo_fill(c);
+	}
+	if (!first_shown) {
+		row_line(c, x + 32, y, w - 64);
+	}
+	pico4_hits_add(f.hits, id, x, y, w, kRowH);
+}
+
+//! Signal bars (0-4) whose right end is @p right, centred on @p mid.
+double
+signal_bars(cairo_t *c, double right, double mid, int bars)
+{
+	const double w = 4 * 7 - 2, x = right - w;
+	for (int b = 0; b < 4; b++) {
+		const double h = 6 + b * 5;
+		pico4_overlay::rounded(c, x + b * 7, mid + 11 - h, 5, h, 1.5);
+		set(c, kMuted, b < bars ? 1 : 0.35);
+		cairo_fill(c);
+	}
+	return w;
+}
+
+//! The list pages: languages, time zones, networks, in a group the thumbstick scrolls.
+void
+draw_list(cairo_t *c, const Frame &f, const State &s, const Texts &t)
+{
+	const Setup &u = s.setup;
+	const int count = list_count(u);
+	const double x = kSide, w = PICO4_TOUR_W - 2 * kSide;
+	group(c, x, kListY, w, kListH);
+	cairo_save(c);
+	pico4_overlay::rounded(c, x, kListY, w, kListH, kGroupR);
+	cairo_clip(c);
+	pico4_hits_clip(f.hits, kListY, kListY + kListH);
+	for (int r = 0; r < kListRows && u.first + r < count; r++) {
+		const int i = u.first + r;
+		const double y = kListY + r * kRowH, mid = y + kRowH / 2, text_x = x + 32;
+		double right = x + w - 40;
+		if (u.page == PICO4_SETUP_LANGUAGE) {
+			const pico4_setup_language &l = pico4_setup_languages[i];
+			const std::string own = t.language_text(l.steam, "Language_Name", l.english);
+			list_row(c, f, i, y, i == u.language, r == 0);
+			if (i == u.language) {
+				icon(c, kCheck, right - 28, mid - 14, 28, kBlue);
+				right -= 44;
+			}
+			if (own != l.english) {
+				const double ew = std::min(text_width(c, l.english, kSmall, false), 300.0);
+				line_mid(c, l.english, right - ew, mid, ew + 2, kSmall, false, kMuted);
+				right -= ew + 20;
+			}
+			line_mid(c, own, text_x, mid, right - text_x, kBody, true, kText);
+		} else if (u.page == PICO4_SETUP_TIMEZONE) {
+			const pico4_setup_zone &z = pico4_setup_zones[i];
+			char offset[16];
+			pico4_setup_offset_text(z.offset, offset, sizeof(offset));
+			const std::string region = t.steam_text((std::string("TimeZoneRegion_") + z.region).c_str(), z.zone);
+			const std::string cities = t.steam_text((std::string("TimeZoneCities_") + z.cities).c_str(), "");
+			list_row(c, f, i, y, i == u.zone, r == 0);
+			if (i == u.zone) {
+				icon(c, kCheck, right - 28, mid - 14, 28, kBlue);
+				right -= 44;
+			}
+			const double ow = text_width(c, offset, kSmall, false);
+			line_mid(c, offset, right - ow, mid, ow + 2, kSmall, false, kMuted);
+			right -= ow + 24;
+			line_mid(c, region, text_x, cities.empty() ? mid : mid - 14, right - text_x, kBody, true, kText);
+			if (!cities.empty()) {
+				line_mid(c, cities, text_x, mid + 18, right - text_x, kSmall - 2, false, kMuted);
+			}
+		} else if (i == (int)u.nets.size()) {
+			list_row(c, f, i, y, false, r == 0);
+			line_mid(c, t.steam_text("Settings_Internet_Hidden_Network", "Hidden Network"), text_x, mid, right - text_x, kBody,
+			         false, kMuted);
+		} else {
+			const pico4_setup_network &n = u.nets[(size_t)i];
+			list_row(c, f, i, y, n.active, r == 0);
+			if (n.secured) {
+				icon(c, kLock, right - 24, mid - 12, 24, kMuted);
+				right -= 40;
+			}
+			right -= signal_bars(c, right, mid, pico4_setup_bars(n.signal)) + 20;
+			if (n.active) {
+				right -= pill(c, t.steam_text("Login_Welcome_Connected", "Connected"), right, mid, kGood, true) + 20;
+			}
+			line_mid(c, n.ssid, text_x, mid, right - text_x, kBody, true, kText);
+		}
+	}
+	pico4_hits_clip(f.hits, -1e9, 1e9);
+	cairo_restore(c);
+	scroll_track(c, x + w - 16, kListY + 10, kListH - 20, u.first, kListRows, count);
+}
+
+//! The footer's buttons: Back on the left, the page's main button on the right, a middle one when given.
+void
+footer_buttons(cairo_t *c, const Frame &f, const Texts &t, const std::string &next, Icon next_icon, bool next_ok,
+               const std::string &middle = "", Icon middle_icon = kIcons, bool back = true)
+{
+	footer(c, f);
+	const double y = footer_y(f);
+	double x = kSide;
+	if (back) {
+		x += button(c, f, kBack, x, y, 0, t.steam_text("Button_Back", "Back"), kSecondary, kLeft) + 16;
+	}
+	if (!middle.empty()) {
+		button(c, f, kMiddle, x, y, 0, middle, kGhost, middle_icon);
+	}
+	const double nw = text_width(c, next, kButtonText, true) + 28 + 12 + 64;
+	button(c, f, kNext, f.w - kSide - std::max(nw, 220.0), y, std::max(nw, 220.0), next, kPrimaryKind, kIcons, next_icon, next_ok);
+}
+
+//! A note in the content's room under the list (or the page's words): a failure in red.
+void
+note(cairo_t *c, const std::string &text, bool error, double y)
+{
+	if (text.empty()) {
 		return;
 	}
-	const bool ok = step == PICO4_WIFI_JOINED;
-	cairo_set_source_rgb(c, ok ? 0.45 : 0.90, ok ? 0.80 : 0.40, ok ? 0.50 : 0.35);
-	cairo_arc(c, x, y, 44, 0, 2 * M_PI);
-	cairo_stroke(c);
-	cairo_new_path(c);
-	if (ok) {
-		cairo_move_to(c, x - 20, y + 2);
-		cairo_line_to(c, x - 5, y + 17);
-		cairo_line_to(c, x + 22, y - 14);
-	} else {
-		cairo_move_to(c, x - 16, y - 16);
-		cairo_line_to(c, x + 16, y + 16);
-		cairo_move_to(c, x + 16, y - 16);
-		cairo_line_to(c, x - 16, y + 16);
+	set(c, error ? kBadText : kMuted);
+	pico4_text::line(c, text, kSide + 8, y, PICO4_TOUR_W - 2 * kSide - 16, kSmall, false);
+}
+
+//! The first page: pairing, hands-free; with one controller there, its laser may go on with one.
+void
+draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
+{
+	const Setup &u = s.setup;
+	pico4_pair_ui::Pairing p;
+	p.known = s.known;
+	p.left = s.left;
+	p.right = s.right;
+	p.pairing = s.pairing;
+	p.listen_left = std::max(0.0, PICO4_PAIRING_LISTEN_S - (f.now - s.pairing_at));
+	p.message = s.message;
+	topbar(c, f, t.our("controllers_title"), "", PICO4_HIT_NONE, kIcons, "", (u.page + 1.0) / PICO4_SETUP_PAGES);
+	pico4_pair_ui::hand_pills(c, f, t, p);
+	const bool one = (s.left || s.right) && !(s.left && s.right);
+	pico4_pair_ui::content(c, f, t, p, one, true);
+	if (one) {
+		footer(c, f);
+		const double y = footer_y(f), mid = y + kButtonH / 2;
+		icon(c, kController, kSide, mid - 14, 28, kMuted);
+		line_mid(c, t.our(s.left ? "pair_can_point_left" : "pair_can_point_right"), kSide + 40, mid, 520, kSmall, false, kMuted);
+		const std::string label = t.our("continue_one");
+		const double bw = text_width(c, label, kButtonText, true) + 28 + 12 + 64;
+		button(c, f, kNext, f.w - kSide - bw, y, bw, label, kGhost, kIcons, kRight);
 	}
-	cairo_stroke(c);
+}
+
+//! The lens distance: a pattern that is sharp at the right distance, the distance large, −, the slider, +.
+void
+draw_ipd(cairo_t *c, const Frame &f, State &s, const Texts &t)
+{
+	Setup &u = s.setup;
+	page_top(c, f, t, u, t.our("setup_ipd_title"));
+	// A Siemens star: its black and white wedges blur together while the lenses are not set.
+	const double sx = kSide, sy = kTopbarH + 32, ss = 300, cx = sx + ss / 2, cy = sy + ss / 2;
+	cairo_save(c);
+	pico4_overlay::rounded(c, sx, sy, ss, ss, 24);
+	cairo_clip(c);
+	cairo_set_source_rgb(c, 1, 1, 1);
+	cairo_paint(c);
+	cairo_set_source_rgb(c, 0, 0, 0);
+	for (int i = 0; i < 36; i++) {
+		const double a = 2 * M_PI * i / 36, b = 2 * M_PI * (i + 0.5) / 36;
+		cairo_move_to(c, cx, cy);
+		cairo_arc(c, cx, cy, ss * 0.75, a, b);
+		cairo_close_path(c);
+	}
+	cairo_fill(c);
+	cairo_restore(c);
+	// The distance, the room for the warning, the controls.
+	const double x = sx + ss + 48, w = PICO4_TOUR_W - kSide - x;
+	const int shown = u.ipd_target >= 0 ? u.ipd_target : u.ipd;
+	char mm[32];
+	if (shown >= 0) {
+		snprintf(mm, sizeof(mm), "%d.%d", shown / 100, shown % 100 / 10);
+	} else {
+		snprintf(mm, sizeof(mm), "\xE2\x80\xA6");
+	}
+	set(c, shown >= 0 && shown < PICO4_SETUP_IPD_CLOSE ? kOrange : kText);
+	pico4_text::line(c, mm, x, sy - 6, 320, 96, true);
+	set(c, kMuted);
+	pico4_text::line(c, "mm", x + text_width(c, mm, 96, true) + 12, sy + 46, 80, 36, false);
+	const double slot_y = sy + 116, slot_h = 140;
+	if (u.ipd_warning) {
+		const bool hover = f.hover == kLensWarning || f.pressed == kLensWarning;
+		fill_box(c, x, slot_y, w, slot_h, 16, kWarnBg);
+		pico4_overlay::rounded(c, x + 0.5, slot_y + 0.5, w - 1, slot_h - 1, 16);
+		set(c, hover ? kWarnHeading : kWarnLine);
+		cairo_set_line_width(c, hover ? 2 : 1);
+		cairo_stroke(c);
+		set(c, kWarnText);
+		pico4_text::draw(c, t.our("lens_close_short"), x + 20, slot_y + 12, w - 40, kSmall, false);
+		tick_box(c, x + 20, slot_y + slot_h - 50, 34, u.ipd_confirmed, kWarnHeading);
+		line_mid(c, t.our("lens_closer"), x + 68, slot_y + slot_h - 33, w - 90, kSmall, true, kWarnHeading);
+		pico4_hits_add(f.hits, kLensWarning, x, slot_y, w, slot_h);
+	} else {
+		set(c, kMuted);
+		pico4_text::draw(c, t.our("setup_ipd_text"), x, slot_y + 20, w, kBody, false);
+	}
+	const double ry = slot_y + slot_h + 16;
+	button(c, f, kLensMinus, x, ry, kButtonH, "", kSecondary, kMinus);
+	button(c, f, kLensPlus, x + w - kButtonH, ry, kButtonH, "", kSecondary, kPlus);
+	u.slider_x0 = x + kButtonH + 32;
+	u.slider_x1 = x + w - kButtonH - 32;
+	const double mid = ry + kButtonH / 2, sw = u.slider_x1 - u.slider_x0;
+	fill_box(c, u.slider_x0, mid - 4, sw, 8, 4, kTrack);
+	fill_box(c, u.slider_x0, mid + 10, pico4_panel_slider_x(PICO4_PANEL_MM_CLOSE, u.slider_x0, u.slider_x1) - u.slider_x0, 4, 2,
+	         kOrange);
+	if (shown >= 0) {
+		const double knob = pico4_panel_slider_x(shown / 100.0, u.slider_x0, u.slider_x1);
+		fill_box(c, u.slider_x0, mid - 4, knob - u.slider_x0, 8, 4, kBlue);
+		cairo_arc(c, knob, mid, f.hover == kLensSlider || u.ipd_drag ? 23 : 20, 0, 2 * M_PI);
+		set(c, kWhite);
+		cairo_fill(c);
+	}
+	pico4_hits_add(f.hits, kLensSlider, u.slider_x0 - 20, ry, sw + 40, kButtonH);
+	footer(c, f);
+	const std::string label = t.our("looks_sharp");
+	const double bw = text_width(c, label, kButtonText, true) + 28 + 12 + 64;
+	button(c, f, kNext, f.w - kSide - bw, footer_y(f), bw, label, kPrimaryKind, kCheck);
 }
 
 /*!
@@ -443,32 +506,28 @@ join_sign(cairo_t *c, enum pico4_setup_wifi_step step, double x, double y, doubl
  * SteamVR's keyboard; the attempt, with its sign and Steam's words for its end.
  */
 void
-draw_wifi_step(cairo_t *c, const State &s, const Texts &t, double now)
+draw_wifi_step(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 {
 	const Setup &u = s.setup;
-	std::string back = t.steam_text("Button_Back", "Back"), next;
+	const std::string wifi = t.steam_text("Settings_Internet_WiFi", "Wi-Fi");
 	if (u.wifi == PICO4_WIFI_NAME || u.wifi == PICO4_WIFI_PASSWORD) {
 		const bool name = u.wifi == PICO4_WIFI_NAME;
-		title(c, name ? t.steam_text("Settings_Internet_Enter_Network_Credentials", "Enter your network information")
-		              : fill(t.steam_text(u.retry ? "Settings_Internet_Reenter_The_Password_For_Network"
-		                                          : "Settings_Internet_Enter_The_Password_For_Network",
-		                                  u.retry ? "Re-enter password for %1$s" : "Enter password for %1$s"),
-		                     u.ssid));
-		cairo_set_source_rgb(c, 0.75, 0.78, 0.82);
-		pico4_text::line(c,
-		                 name ? t.steam_text("Settings_Internet_Enter_NetworkName", "Network Name")
-		                      : t.steam_text("Settings_Internet_Enter_Password", "Password"),
-		                 PICO4_SETUP_FIELD_X, PICO4_SETUP_FIELD_Y - 36, PICO4_SETUP_FIELD_W, 22, false);
-		rounded(c, PICO4_SETUP_FIELD_X, PICO4_SETUP_FIELD_Y, PICO4_SETUP_FIELD_W, PICO4_SETUP_FIELD_H, 12);
-		cairo_set_source_rgb(c, 0.07, 0.08, 0.09);
-		cairo_fill_preserve(c);
-		if (u.keyboard || u.pressed_field == 1) {
-			cairo_set_source_rgb(c, 0.40, 0.65, 0.95);
-		} else {
-			cairo_set_source_rgb(c, 0.35, 0.37, 0.40);
-		}
-		cairo_set_line_width(c, 3);
+		page_top(c, f, t, u, name ? t.steam_text("Settings_Internet_Hidden_Network", "Hidden Network") : u.ssid, wifi, kBack);
+		const double x = kSide + 80, w = PICO4_TOUR_W - 2 * x, fy = kTopbarH + 96, fh = 76;
+		group_label(c,
+		            name ? t.steam_text("Settings_Internet_Enter_NetworkName", "Network Name")
+		                 : t.steam_text("Settings_Internet_Enter_Password", "Password"),
+		            x, fy - 36, w);
+		const bool focus = u.keyboard || f.hover == kField || f.pressed == kField;
+		fill_box(c, x, fy, w, fh, 14, kInset);
+		pico4_overlay::rounded(c, x + 0.5, fy + 0.5, w - 1, fh - 1, 14);
+		set(c, focus ? kBlue : kLine);
+		cairo_set_line_width(c, focus ? 2 : 1);
 		cairo_stroke(c);
+		if (focus) {
+			hover_ring(c, x, fy, w, fh, 14);
+		}
+		pico4_hits_add(f.hits, kField, x, fy, w, fh);
 		std::string shown = u.entry;
 		if (!name && !u.reveal) {
 			shown.clear();
@@ -476,58 +535,47 @@ draw_wifi_step(cairo_t *c, const State &s, const Texts &t, double now)
 				shown += "\xE2\x97\x8F"; // a dot for each character
 			}
 		}
-		const double tx = PICO4_SETUP_FIELD_X + 24, tw = PICO4_SETUP_FIELD_W - 48, ty = PICO4_SETUP_FIELD_Y + 22;
-		cairo_set_source_rgb(c, 1, 1, 1);
-		const double w = shown.empty() ? 0 : pico4_text::field(c, shown, tx, ty, tw, 30);
-		if (u.keyboard && std::fmod(now, 1.0) < 0.6) {
+		const double tx = x + 24, tw = w - 48 - (name ? 0 : 56);
+		set(c, kText);
+		const double drawn = shown.empty() ? 0 : pico4_text::field(c, shown, tx, fy + 20, tw, 28);
+		if (u.keyboard && std::fmod(f.now, 1.0) < 0.6) {
 			// The caret, blinking while the keyboard is up.
-			cairo_rectangle(c, tx + w + 3, PICO4_SETUP_FIELD_Y + 18, 3, PICO4_SETUP_FIELD_H - 36);
+			cairo_rectangle(c, tx + drawn + 3, fy + 18, 3, fh - 36);
 			cairo_fill(c);
 		}
 		if (!name) {
-			// The show-password switch: a box, ticked when the password shows.
-			const double bx = PICO4_SETUP_FIELD_X, by = PICO4_SETUP_SHOW_Y + 10;
-			rounded(c, bx, by, 30, 30, 6);
-			cairo_set_source_rgb(c, u.pressed_field == 2 ? 0.20 : 0.22, u.pressed_field == 2 ? 0.44 : 0.24,
-			                     u.pressed_field == 2 ? 0.72 : 0.27);
-			cairo_fill(c);
-			if (u.reveal) {
-				cairo_set_source_rgb(c, 1, 1, 1);
-				cairo_set_line_width(c, 4);
-				cairo_move_to(c, bx + 7, by + 15);
-				cairo_line_to(c, bx + 13, by + 22);
-				cairo_line_to(c, bx + 24, by + 8);
-				cairo_stroke(c);
-			}
-			cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-			pico4_text::line(c, t.steam_text("Login_ShowPassword", "Show Password"), bx + 44, by + 3,
-			                 PICO4_SETUP_SHOW_W - 44, 22, false);
+			// Show the password: the eye in the field.
+			const bool hover = f.hover == kShowPassword || f.pressed == kShowPassword;
+			icon(c, kEye, x + w - 56, fy + (fh - 30) / 2, 30, u.reveal || hover ? kText : kMuted);
+			pico4_hits_add(f.hits, kShowPassword, x + w - 72, fy, 72, fh);
 		}
-		if (u.retry && !name) {
-			note(c, t.steam_text("Login_PasswordMismatch", "Incorrect Password"), true);
-		}
-		next = t.steam_text("Settings_Internet_Connect", "Connect");
-		if (name) {
-			next = t.steam_text("Button_Continue", "Continue");
-		}
-		button(c, PICO4_TOUR_SKIP_X, back, s.pressed == PICO4_TOUR_SKIP, false);
-		button(c, PICO4_TOUR_NEXT_X, next, s.pressed == PICO4_TOUR_NEXT, entry_ok(u));
+		set(c, u.retry && !name ? kBadText : kMuted);
+		pico4_text::draw(c, u.retry && !name ? t.steam_text("Login_PasswordMismatch", "Incorrect Password") : t.our("setup_wifi_later"),
+		                 x + 4, fy + fh + 18, w - 8, kSmall, false);
+		footer_buttons(c, f, t,
+		               name ? t.steam_text("Button_Continue", "Continue") : t.steam_text("Settings_Internet_Connect", "Connect"),
+		               name ? kRight : kIcons, entry_ok(u));
 		return;
 	}
-	title(c, u.ssid);
-	join_sign(c, u.wifi, PICO4_TOUR_W / 2.0, 230, now - u.step_at);
+	page_top(c, f, t, u, u.ssid, wifi, u.wifi == PICO4_WIFI_FAILED ? kBack : PICO4_HIT_NONE);
+	const double cx = PICO4_TOUR_W / 2.0, cy = kTopbarH + 120;
 	std::string text;
 	switch (u.wifi) {
 	case PICO4_WIFI_JOINING:
+		spinner(c, cx, cy, 40, f.now - u.step_at);
 		text = fill(t.steam_text("Settings_Internet_Connecting_To_Network", "Connecting to %1$s..."), u.ssid);
 		break;
-	case PICO4_WIFI_JOINED: text = t.steam_text("Settings_Internet_Connection_Successful", "Connection successful!"); break;
+	case PICO4_WIFI_JOINED:
+		chip(c, kCheck, cx - 52, cy - 52, 104, kGoodBg, kGoodText, true);
+		text = t.steam_text("Settings_Internet_Connection_Successful", "Connection successful!");
+		break;
 	default:
+		chip(c, kAlert, cx - 52, cy - 52, 104, kBadBg, kBadText, true);
 		text = t.steam_text("Settings_Internet_Failed_To_Connect", "Failed to Connect");
 		break;
 	}
-	cairo_set_source_rgb(c, 1, 1, 1);
-	pico4_text::draw(c, text, kTextX, 310, kTextW, 30, true, pico4_text::kCenter);
+	set(c, kText);
+	pico4_text::draw(c, text, kSide, cy + 84, PICO4_TOUR_W - 2 * kSide, 32, true, pico4_text::kCenter);
 	if (u.wifi != PICO4_WIFI_FAILED) {
 		return;
 	}
@@ -537,156 +585,86 @@ draw_wifi_step(cairo_t *c, const State &s, const Texts &t, double now)
 	    : u.join == PICO4_JOIN_NOT_FOUND
 	        ? fill(t.steam_text("Settings_Internet_Network_Not_Found", "Network not found: %1$s"), u.ssid)
 	        : t.steam_text("Settings_Internet_Failed_To_Connect_To_Network", "Failed to connect to the network.");
-	cairo_set_source_rgb(c, 0.95, 0.55, 0.45);
-	pico4_text::draw(c, why, kTextX, 360, kTextW, 26, false, pico4_text::kCenter);
-	button(c, PICO4_TOUR_SKIP_X, back, s.pressed == PICO4_TOUR_SKIP, false);
-	button(c, PICO4_TOUR_NEXT_X, t.steam_text("Button_TryAgain", "Try Again"), s.pressed == PICO4_TOUR_NEXT, true);
+	set(c, kBadText);
+	pico4_text::draw(c, why, kSide, cy + 136, PICO4_TOUR_W - 2 * kSide, kSmall, false, pico4_text::kCenter);
+	footer_buttons(c, f, t, t.steam_text("Button_TryAgain", "Try Again"), kRefresh, true);
 }
 
 void
-draw_setup(cairo_t *c, const State &s, const Texts &t, double now)
+draw_setup(cairo_t *c, const Frame &f, State &s, const Texts &t)
 {
-	const Setup &u = s.setup;
-	if (u.page == PICO4_SETUP_WIFI && u.wifi != PICO4_WIFI_LIST) {
-		draw_wifi_step(c, s, t, now);
+	Setup &u = s.setup;
+	if (u.page == PICO4_SETUP_CONTROLLERS) {
+		draw_controllers(c, f, s, t);
 		return;
 	}
-	const int first = u.list_page * PICO4_SETUP_ROWS;
-	const int count = list_count(u);
-	std::string middle;
-	switch (u.page) {
-	case PICO4_SETUP_WELCOME: {
-		title(c, t.language_text(t.language.c_str(), "Steam_Welcome", "Welcome"));
-		cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-		double y = paragraph(c, t.our("setup_welcome"), 130, 28);
-		y = controllers(c, s, t, y + 6);
-		if (s.left || s.right) {
-			cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-			paragraph(c, t.our("setup_welcome_point"), y, 26);
-		}
-		break;
+	if (u.page == PICO4_SETUP_IPD) {
+		draw_ipd(c, f, s, t);
+		return;
 	}
+	if (u.page == PICO4_SETUP_WIFI && u.wifi != PICO4_WIFI_LIST) {
+		draw_wifi_step(c, f, s, t);
+		return;
+	}
+	const double note_y = kListY + kListH + 16;
+	switch (u.page) {
 	case PICO4_SETUP_LANGUAGE:
-		title(c, t.language_text(t.language.c_str(), "Steam_Language_Selection_Label", "Select a language"));
-		for (int r = 0; r < PICO4_SETUP_ROWS && first + r < count; r++) {
-			const pico4_setup_language &l = pico4_setup_languages[first + r];
-			const std::string own = t.language_text(l.steam, "Language_Name", l.english);
-			row(c, r, own, "", own == l.english ? "" : l.english, first + r == u.language, u.pressed_row == r);
-		}
+		page_top(c, f, t, u, t.language_text(t.language.c_str(), "Steam_Language_Selection_Label", "Select a language"));
+		draw_list(c, f, s, t);
+		note(c, !s.message.empty() ? s.message : !u.message.empty() ? u.message : t.our("setup_language_note"),
+		     !s.message.empty() || u.message_error, note_y);
+		footer_buttons(c, f, t, t.steam_text("Button_Continue", "Continue"), kRight, true);
 		break;
 	case PICO4_SETUP_TIMEZONE:
-		title(c, t.steam_text("Settings_TimeAndDate_ChooseTimezone_OOBE", "Choose your timezone"));
-		for (int r = 0; r < PICO4_SETUP_ROWS && first + r < count; r++) {
-			const pico4_setup_zone &z = pico4_setup_zones[first + r];
-			char offset[16];
-			pico4_setup_offset_text(z.offset, offset, sizeof(offset));
-			const std::string region = t.steam_text((std::string("TimeZoneRegion_") + z.region).c_str(), z.zone);
-			const std::string cities = t.steam_text((std::string("TimeZoneCities_") + z.cities).c_str(), "");
-			row(c, r, region, std::string(offset) + (cities.empty() ? "" : "  \xC2\xB7  " + cities), "", first + r == u.zone,
-			    u.pressed_row == r);
-		}
+		page_top(c, f, t, u, t.steam_text("Settings_TimeAndDate_ChooseTimezone_OOBE", "Choose your timezone"));
+		draw_list(c, f, s, t);
+		note(c, !u.message.empty() ? u.message : t.our("setup_timezone_note"), u.message_error, note_y);
+		footer_buttons(c, f, t, t.steam_text("Button_Continue", "Continue"), kRight, true);
 		break;
 	case PICO4_SETUP_WIFI:
-		title(c, t.steam_text("Login_Welcome_ChooseYourNetwork", "Choose your network"));
-		middle = u.wifi_on ? t.steam_text("Settings_Internet_Refresh", "Refresh") : t.our("setup_wifi_on");
+		page_top(c, f, t, u, t.steam_text("Login_Welcome_ChooseYourNetwork", "Choose your network"));
 		if (!u.wifi_on) {
-			cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-			paragraph(c, t.our("setup_wifi_off"), 140, 28);
+			chip(c, kWifi, PICO4_TOUR_W / 2.0 - 52, kTopbarH + 64, 104, kSurface, kMuted, true);
+			set(c, kText);
+			pico4_text::draw(c, t.our("setup_wifi_off"), kSide, kTopbarH + 200, PICO4_TOUR_W - 2 * kSide, 32, true,
+			                 pico4_text::kCenter);
+			footer_buttons(c, f, t, t.steam_text("Button_Continue", "Continue"), kRight, true, t.our("setup_wifi_on"), kWifi);
 			break;
 		}
-		if (u.scanned && u.nets.empty() && u.list_page == 0) {
-			cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-			pico4_text::line(c, t.steam_text("Login_NoNetworksFound", "No networks found"), PICO4_SETUP_LIST_X + 20,
-			                 PICO4_SETUP_LIST_Y + PICO4_SETUP_ROW_H + 11, PICO4_SETUP_LIST_W, 26, false);
+		draw_list(c, f, s, t);
+		if (u.scanned && u.nets.empty()) {
+			line_mid(c, t.steam_text("Login_NoNetworksFound", "No networks found"), kSide + 32, kListY + kRowH * 1.5,
+			         PICO4_TOUR_W - 2 * kSide - 64, kBody, false, kMuted);
 		}
-		for (int r = 0; r < PICO4_SETUP_ROWS && first + r < count; r++) {
-			const int i = first + r;
-			if (i == (int)u.nets.size()) {
-				row(c, r, t.steam_text("Settings_Internet_Hidden_Network", "Hidden Network"), "", "", false,
-				    u.pressed_row == r);
-				continue;
-			}
-			const pico4_setup_network &n = u.nets[(size_t)i];
-			const std::string side = n.active ? t.steam_text("Login_Welcome_Connected", "Connected") : "";
-			row(c, r, n.ssid, "", side, n.active, u.pressed_row == r, pico4_setup_bars(n.signal), n.secured);
-		}
+		note(c, u.wifi_message.empty() ? t.our("setup_wifi_later") : u.wifi_message, false, note_y);
+		footer_buttons(c, f, t, t.steam_text("Button_Continue", "Continue"), kRight, true,
+		               t.steam_text("Settings_Internet_Refresh", "Refresh"), kRefresh);
 		break;
-	case PICO4_SETUP_CONTROLLERS:
-		title(c, t.our("controllers_title"));
-		controllers(c, s, t, 130);
-		if (pico4_pairing_missing(s.left, s.right) != 0 && s.pairing == 0) {
-			middle = t.our("pair");
-		}
-		break;
-	case PICO4_SETUP_IPD: {
-		title(c, t.our("setup_ipd_title"));
-		cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-		paragraph(c, t.our("setup_ipd_text"), 120, 26);
-		for (int d : {-1, 1}) {
-			const double x = d < 0 ? PICO4_SETUP_IPD_LESS_X : PICO4_SETUP_IPD_MORE_X;
-			rounded(c, x, PICO4_SETUP_IPD_Y, PICO4_SETUP_IPD_W, PICO4_SETUP_IPD_H, 16);
-			if (u.pressed_ipd == d) {
-				cairo_set_source_rgb(c, 0.20, 0.44, 0.72);
-			} else {
-				cairo_set_source_rgb(c, 0.22, 0.24, 0.27);
-			}
-			cairo_fill(c);
-			cairo_set_source_rgb(c, 1, 1, 1);
-			pico4_text::draw(c, d < 0 ? "\xE2\x88\x92" : "+", x, PICO4_SETUP_IPD_Y + 22, PICO4_SETUP_IPD_W, 64, true,
-			                 pico4_text::kCenter);
-		}
-		char mm[32];
-		const int shown = u.ipd_target >= 0 ? u.ipd_target : u.ipd;
-		if (shown >= 0) {
-			snprintf(mm, sizeof(mm), "%d.%d mm", shown / 100, shown % 100 / 10);
-		} else {
-			snprintf(mm, sizeof(mm), "...");
-		}
-		cairo_set_source_rgb(c, 1, 1, 1);
-		pico4_text::draw(c, mm, 330, PICO4_SETUP_IPD_Y + 28, 340, 56, true, pico4_text::kCenter);
-		if (u.ipd_warning) {
-			close_warning(c, t.our("lens_close_warning"), PICO4_SETUP_WARNING_X, PICO4_SETUP_WARNING_Y,
-			              PICO4_SETUP_WARNING_W, PICO4_SETUP_WARNING_H, u.ipd_confirmed, u.pressed_warning);
-		} else {
-			cairo_set_source_rgb(c, 0.65, 0.67, 0.70);
-			pico4_text::draw(c, t.our("setup_ipd_range"), kTextX, 380, kTextW, 22, false, pico4_text::kCenter);
-		}
+	case PICO4_SETUP_READY: {
+		page_top(c, f, t, u, t.our("setup_ready_title"));
+		const double cx = PICO4_TOUR_W / 2.0;
+		chip(c, kCheck, cx - 52, kTopbarH + 48, 104, kGoodBg, kGoodText, true);
+		set(c, kText);
+		pico4_text::draw(c, t.our("setup_ready_title"), kSide, kTopbarH + 184, PICO4_TOUR_W - 2 * kSide, kH1, true,
+		                 pico4_text::kCenter);
+		set(c, kMuted);
+		pico4_text::draw(c, fill(t.our("setup_ready_text"), t.steam_text("Button_Done", "Done")), kSide + 60, kTopbarH + 244,
+		                 PICO4_TOUR_W - 2 * kSide - 120, kBody, false, pico4_text::kCenter);
+		footer_buttons(c, f, t, t.steam_text("Button_Done", "Done"), kPlay, true);
 		break;
 	}
-	case PICO4_SETUP_READY:
-		title(c, t.our("setup_ready_title"));
-		cairo_set_source_rgb(c, 0.85, 0.87, 0.90);
-		paragraph(c, fill(t.our("setup_ready_text"), t.steam_text("Button_Done", "Done")), 130, 30);
-		break;
-	case PICO4_SETUP_PAGES: break;
+	default: break;
 	}
-	arrows(c, u, count);
-	if (u.page == PICO4_SETUP_WIFI) {
-		note(c, u.wifi_message.empty() ? t.our("setup_wifi_later") : u.wifi_message, false);
-	} else if (!s.message.empty()) {
-		note(c, s.message, true);
-	} else if (!u.message.empty()) {
-		note(c, u.message, u.message_error);
-	} else if (u.page == PICO4_SETUP_TIMEZONE) {
-		note(c, t.our("setup_timezone_note"), false);
-	}
-	button(c, PICO4_TOUR_SKIP_X,
-	       u.page == PICO4_SETUP_WELCOME ? t.our("skip") : t.steam_text("Button_Back", "Back"),
-	       s.pressed == PICO4_TOUR_SKIP, false);
-	if (!middle.empty()) {
-		button(c, PICO4_TOUR_PAIR_X, middle, s.pressed == PICO4_TOUR_PAIR, false);
-	}
-	button(c, PICO4_TOUR_NEXT_X,
-	       u.page == PICO4_SETUP_READY ? t.steam_text("Button_Done", "Done") : t.steam_text("Button_Continue", "Continue"),
-	       s.pressed == PICO4_TOUR_NEXT, true);
 }
 
 void
-draw(cairo_surface_t *surface, const State &s, const Texts &t, double now = 0)
+draw(cairo_surface_t *surface, State &s, const Texts &t, double now = 0)
 {
 	cairo_t *c = cairo_create(surface);
-	background(c);
-	draw_setup(c, s, t, now);
+	pico4_hits_clear(&s.hits);
+	Frame f{PICO4_TOUR_W, PICO4_TOUR_H, &s.hits, s.hover, s.pressed, now};
+	background(c, f);
+	draw_setup(c, f, s, t);
 	cairo_destroy(c);
 	cairo_surface_flush(surface);
 }
@@ -698,25 +676,30 @@ render(const char *dir, const char *language)
 	t.load(language != nullptr ? language : "english");
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_TOUR_W, PICO4_TOUR_H);
 	int r = 0;
-	auto save = [&](const State &s, const char *name) {
-		draw(surface, s, t);
+	auto save = [&](State &s, const char *name, double now = 0) {
+		draw(surface, s, t, now);
 		const std::string file = std::string(dir) + "/" + name + ".png";
 		r |= cairo_surface_write_to_png(surface, file.c_str()) != CAIRO_STATUS_SUCCESS;
 	};
-	// The controllers' page as each pairing leaves it: none (listening hands-free), one, both.
+	// The first page as each pairing leaves it: none (listening for the left), one, both.
 	State s;
 	s.known = true;
 	s.setup.active = true;
 	s.setup.page = PICO4_SETUP_CONTROLLERS;
 	s.pairing = 1;
-	save(s, "setup-controllers-none");
+	s.pairing_at = -21;
+	save(s, "setup-controllers-none", 0.5);
+	s.left = true;
+	s.pairing = 2;
+	s.hover = kNext;
+	save(s, "setup-controllers-one", 0.5);
+	s.hover = PICO4_HIT_NONE;
 	s.pairing = 0;
-	s.left = s.right = true;
+	s.right = true;
 	save(s, "setup-controllers-both");
-	// The setup's pages, with made-up networks and a lens distance.
+	// The setup's other pages, with made-up networks and a lens distance.
 	State u;
-	u.known = true;
-	u.left = true;
+	u.known = u.left = u.right = true;
 	u.setup.active = true;
 	u.setup.language = std::max(0, pico4_setup_language_index(t.language.c_str()));
 	u.setup.zone = pico4_setup_zone_index("Europe/Paris");
@@ -724,37 +707,33 @@ render(const char *dir, const char *language)
 	const char *nets = "*:Home:82:WPA2\n :Neighbours:61:WPA2\n :Cafe:35:\n :Office 5G:12:WPA2 WPA3\n";
 	pico4_setup_network found[8];
 	u.setup.nets.assign(found, found + pico4_setup_parse_networks(nets, found, 8));
-	u.setup.ipd = 6350;
-	const struct
-	{
-		const char *name;
-		enum pico4_setup_page page;
-		int list_page;
-	} setup_pages[] = {
-	    {"setup-welcome", PICO4_SETUP_WELCOME, 0},   {"setup-language", PICO4_SETUP_LANGUAGE, 0},
-	    {"setup-language-2", PICO4_SETUP_LANGUAGE, 1}, {"setup-timezone", PICO4_SETUP_TIMEZONE, 3},
-	    {"setup-wifi", PICO4_SETUP_WIFI, 0},          {"setup-controllers", PICO4_SETUP_CONTROLLERS, 0},
-	    {"setup-ipd", PICO4_SETUP_IPD, 0},            {"setup-ready", PICO4_SETUP_READY, 0},
-	};
-	for (const auto &p : setup_pages) {
-		u.setup.page = p.page;
-		u.setup.list_page = p.list_page;
-		u.setup.message = p.page == PICO4_SETUP_LANGUAGE ? t.our("setup_language_note") : "";
-		save(u, p.name);
-	}
-	// The lens page's warning below 62 mm, and with its box ticked.
-	u.setup.page = PICO4_SETUP_IPD;
-	u.setup.ipd = 6200;
-	u.setup.ipd_warning = true;
-	save(u, "setup-ipd-close");
-	u.setup.ipd = 6050;
-	u.setup.ipd_confirmed = true;
-	save(u, "setup-ipd-close-ticked");
-	u.setup.ipd = 6350;
-	u.setup.ipd_warning = u.setup.ipd_confirmed = false;
-	// The Wi-Fi page's steps past its list.
+	u.setup.ipd = 6650;
 	Setup &w = u.setup;
+	w.page = PICO4_SETUP_IPD;
+	save(u, "setup-ipd");
+	w.ipd = 6200;
+	w.ipd_warning = true;
+	save(u, "setup-ipd-close");
+	w.ipd = 6050;
+	w.ipd_confirmed = true;
+	save(u, "setup-ipd-close-ticked");
+	w.ipd = 6350;
+	w.ipd_warning = w.ipd_confirmed = false;
+	w.page = PICO4_SETUP_LANGUAGE;
+	w.first = pico4_list_reveal(0, w.language, kListRows, PICO4_SETUP_LANGUAGES);
+	u.hover = kRow0 + w.language + 1;
+	save(u, "setup-language");
+	u.hover = PICO4_HIT_NONE;
+	w.first = 9;
+	w.message = t.our("setup_language_note");
+	save(u, "setup-language-scrolled");
+	w.message.clear();
+	w.page = PICO4_SETUP_TIMEZONE;
+	w.first = pico4_list_reveal(0, w.zone, kListRows, PICO4_SETUP_ZONES);
+	save(u, "setup-timezone");
 	w.page = PICO4_SETUP_WIFI;
+	w.first = 0;
+	save(u, "setup-wifi");
 	w.wifi_message = t.steam_text("Settings_Internet_Connection_Successful", "Connection successful!");
 	save(u, "setup-wifi-joined-list");
 	w.wifi_message.clear();
@@ -762,11 +741,11 @@ render(const char *dir, const char *language)
 	w.secured = true;
 	w.wifi = PICO4_WIFI_PASSWORD;
 	w.keyboard = true;
-	save(u, "setup-wifi-password-empty");
+	save(u, "setup-wifi-password-empty", 0.2);
 	snprintf(w.entry, sizeof(w.entry), "correct horse");
-	save(u, "setup-wifi-password");
+	save(u, "setup-wifi-password", 0.2);
 	w.reveal = true;
-	save(u, "setup-wifi-password-shown");
+	save(u, "setup-wifi-password-shown", 0.2);
 	w.reveal = false;
 	w.retry = true;
 	w.keyboard = false;
@@ -782,8 +761,7 @@ render(const char *dir, const char *language)
 	w.entry[0] = '\0';
 	w.wifi = PICO4_WIFI_JOINING;
 	w.step_at = 0;
-	draw(surface, u, t, 0.2);
-	r |= cairo_surface_write_to_png(surface, (std::string(dir) + "/setup-wifi-joining.png").c_str()) != CAIRO_STATUS_SUCCESS;
+	save(u, "setup-wifi-joining", 0.2);
 	w.wifi = PICO4_WIFI_JOINED;
 	save(u, "setup-wifi-joined");
 	w.wifi = PICO4_WIFI_FAILED;
@@ -796,6 +774,10 @@ render(const char *dir, const char *language)
 	w.wifi = PICO4_WIFI_LIST;
 	w.wifi_on = false;
 	save(u, "setup-wifi-off");
+	w.wifi_on = true;
+	w.page = PICO4_SETUP_READY;
+	u.hover = kNext;
+	save(u, "setup-ready");
 	cairo_surface_destroy(surface);
 	return r;
 }
@@ -910,6 +892,8 @@ main(int argc, char **argv)
 	overlay->SetOverlayWidthInMeters(front, 1.2f);
 	// The laser reaches the panel outside the dashboard too, and it is drawn over Steam's window.
 	overlay->SetOverlayFlag(front, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, true);
+	// The thumbstick: up and down scroll a list, left and right move the lenses.
+	overlay->SetOverlayFlag(front, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
 	overlay->SetOverlaySortOrder(front, 100);
 
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_TOUR_W, PICO4_TOUR_H);
@@ -928,11 +912,11 @@ main(int argc, char **argv)
 	fflush(stdout);
 
 	State s;
+	pico4_hits_clear(&s.hits);
 	Setup &u = s.setup;
 	Front placement;
 	Request status, pair;
-	const double started = now_s();
-	double next_status = 0, next_oobe = 0, next_texts = 0, next_view_check = 0, next_frame_draw = 0;
+	double next_status = 0, next_oobe = 0, next_texts = 0, next_view_check = 0, next_frame_draw = 0, next_pair_try = 0;
 	double systemui_since = 0; //!< when SteamVR's system UI was first seen, 0 before
 	double keyboard_warm_at = 0, keyboard_hide_at = 0; //!< the keyboard's first showing, 0 when done
 	bool view_pending = false; //!< the setup runs; its room view and closed dashboard still to come
@@ -973,9 +957,11 @@ main(int argc, char **argv)
 		snprintf(text, sizeof(text), "pair %s %d", hand == 1 ? "left" : "right", PICO4_PAIRING_LISTEN_S);
 		if (pair.start(text)) {
 			s.pairing = hand;
+			s.pairing_at = now_s();
 			s.message.clear();
 		} else {
 			s.message = texts.our("controller_radio");
+			next_pair_try = now_s() + 3;
 		}
 		dirty = true;
 	};
@@ -1029,7 +1015,6 @@ main(int argc, char **argv)
 		}
 		u.wifi = step;
 		u.step_at = now_s();
-		u.pressed_field = 0;
 		dirty = true;
 		if (typing) {
 			keyboard(true);
@@ -1079,18 +1064,19 @@ main(int argc, char **argv)
 		memset(u.entry, 0, sizeof(u.entry));
 		u.wifi = PICO4_WIFI_LIST;
 		u.page = page;
-		u.pressed_row = -1;
+		u.first = 0;
 		u.message.clear();
 		u.message_error = false;
 		s.message.clear();
+		s.hover = s.pressed = PICO4_HIT_NONE;
+		s.both_at = 0;
 		switch (page) {
-		case PICO4_SETUP_LANGUAGE: u.list_page = pico4_setup_list_page(u.language); break;
+		case PICO4_SETUP_LANGUAGE: u.first = pico4_list_reveal(0, u.language, kListRows, PICO4_SETUP_LANGUAGES); break;
 		case PICO4_SETUP_TIMEZONE:
 			u.zone = pico4_setup_zone_index(system_zone().c_str());
-			u.list_page = pico4_setup_list_page(u.zone);
+			u.first = pico4_list_reveal(0, u.zone, kListRows, PICO4_SETUP_ZONES);
 			break;
 		case PICO4_SETUP_WIFI:
-			u.list_page = 0;
 			u.wifi_message.clear();
 			if (!u.radio_job.running()) {
 				u.radio_job.start({"nmcli", "-t", "radio", "wifi"});
@@ -1109,56 +1095,34 @@ main(int argc, char **argv)
 		}
 		dirty = true;
 	};
-	auto press_setup = [&](int button) {
-		if (u.page == PICO4_SETUP_WIFI && u.wifi != PICO4_WIFI_LIST) {
-			// Past the list: Back to it, the main button sends the field or tries again.
-			if (u.wifi == PICO4_WIFI_JOINING || u.wifi == PICO4_WIFI_JOINED) {
-				return;
-			}
-			if (button == PICO4_TOUR_SKIP) {
-				wifi_step(PICO4_WIFI_LIST);
-				scan(false);
-			} else if (button == PICO4_TOUR_NEXT && u.wifi == PICO4_WIFI_FAILED) {
-				u.retry = u.join == PICO4_JOIN_PASSWORD;
-				if (u.secured || u.hidden) {
-					wifi_step(PICO4_WIFI_PASSWORD);
-				} else {
-					connect_network();
-				}
-			} else if (button == PICO4_TOUR_NEXT) {
-				submit_entry();
-			}
-			dirty = true;
+	auto lens = [&](int steps) {
+		if (u.ipd < 0) {
 			return;
 		}
-		if (button == PICO4_TOUR_SKIP) {
-			if (u.page == PICO4_SETUP_WELCOME) {
-				finish();
-			} else {
-				enter(pico4_setup_back(u.page));
-			}
-		} else if (button == PICO4_TOUR_NEXT) {
-			const enum pico4_setup_page next = pico4_setup_next(u.page);
-			if (next == PICO4_SETUP_PAGES) {
-				finish();
-			} else {
-				enter(next);
-			}
-		} else if (button == PICO4_TOUR_PAIR) {
-			if (u.page == PICO4_SETUP_WIFI && !u.wifi_on) {
-				u.radio_job.start({"nmcli", "radio", "wifi", "on"});
-			} else if (u.page == PICO4_SETUP_WIFI) {
-				scan(true);
-			} else if (u.page == PICO4_SETUP_CONTROLLERS) {
-				s.hands_free = false;
-				start_pairing(pico4_pairing_missing(s.left, s.right));
-			}
+		const int from = u.ipd_target >= 0 ? u.ipd_target : u.ipd;
+		bool refused;
+		const int to = pico4_setup_ipd_gate(from, pico4_setup_ipd_step(from, steps), u.ipd_confirmed, &refused);
+		u.ipd_warning = refused || (u.ipd_warning && to <= PICO4_SETUP_IPD_CLOSE);
+		if (to != from) {
+			u.ipd_target = to;
 		}
 		dirty = true;
 	};
-	auto choose_row = [&](int r) {
-		const int i = u.list_page * PICO4_SETUP_ROWS + r;
-		if (i >= list_count(u)) {
+	//! The slider at @p x: where the lenses go, through the gate below 62 mm.
+	auto slide = [&](double x) {
+		if (u.ipd < 0) {
+			return;
+		}
+		const int from = u.ipd_target >= 0 ? u.ipd_target : u.ipd;
+		const int at = (int)lround(pico4_panel_slider_mm(x, u.slider_x0, u.slider_x1) * 100);
+		bool refused;
+		const int to = pico4_setup_ipd_gate(from, pico4_setup_ipd_step(at, 0), u.ipd_confirmed, &refused);
+		u.ipd_warning = refused || (u.ipd_warning && to <= PICO4_SETUP_IPD_CLOSE);
+		u.ipd_target = to;
+		dirty = true;
+	};
+	auto choose_row = [&](int i) {
+		if (i < 0 || i >= list_count(u)) {
 			return;
 		}
 		if (u.page == PICO4_SETUP_LANGUAGE && !u.language_job.running()) {
@@ -1198,16 +1162,58 @@ main(int argc, char **argv)
 		}
 		dirty = true;
 	};
-	auto lens = [&](int steps) {
-		if (u.ipd < 0) {
+	//! What a control does once let go on.
+	auto act = [&](int id) {
+		if (id >= kRow0) {
+			choose_row(id - kRow0);
 			return;
 		}
-		const int from = u.ipd_target >= 0 ? u.ipd_target : u.ipd;
-		bool refused;
-		const int to = pico4_setup_ipd_gate(from, pico4_setup_ipd_step(from, steps), u.ipd_confirmed, &refused);
-		u.ipd_warning = refused || (u.ipd_warning && to <= PICO4_SETUP_IPD_CLOSE);
-		if (to != from) {
-			u.ipd_target = to;
+		if (u.page == PICO4_SETUP_WIFI && u.wifi != PICO4_WIFI_LIST) {
+			// Past the list: Back to it, the main button sends the field or tries again.
+			if (id == kField && !u.keyboard) {
+				keyboard(true);
+			} else if (id == kShowPassword) {
+				u.reveal = !u.reveal;
+			} else if (u.wifi == PICO4_WIFI_JOINING || u.wifi == PICO4_WIFI_JOINED) {
+				return;
+			} else if (id == kBack) {
+				wifi_step(PICO4_WIFI_LIST);
+				scan(false);
+			} else if (id == kNext && u.wifi == PICO4_WIFI_FAILED) {
+				u.retry = u.join == PICO4_JOIN_PASSWORD;
+				if (u.secured || u.hidden) {
+					wifi_step(PICO4_WIFI_PASSWORD);
+				} else {
+					connect_network();
+				}
+			} else if (id == kNext) {
+				submit_entry();
+			}
+			dirty = true;
+			return;
+		}
+		switch (id) {
+		case kBack: enter(pico4_setup_back(u.page)); break;
+		case kNext: {
+			const enum pico4_setup_page next = pico4_setup_next(u.page);
+			if (next == PICO4_SETUP_PAGES) {
+				finish();
+			} else {
+				enter(next);
+			}
+			break;
+		}
+		case kMiddle:
+			if (u.page == PICO4_SETUP_WIFI && !u.wifi_on) {
+				u.radio_job.start({"nmcli", "radio", "wifi", "on"});
+			} else if (u.page == PICO4_SETUP_WIFI) {
+				scan(true);
+			}
+			break;
+		case kLensMinus: lens(-1); break;
+		case kLensPlus: lens(1); break;
+		case kLensWarning: u.ipd_confirmed = !u.ipd_confirmed; break;
+		default: break;
 		}
 		dirty = true;
 	};
@@ -1251,49 +1257,53 @@ main(int argc, char **argv)
 				continue;
 			}
 			const double x = e.data.mouse.x, y = PICO4_TOUR_H - e.data.mouse.y; // SteamVR's y points up
-			const bool middle_shown =
-			    (u.page == PICO4_SETUP_WIFI && u.wifi == PICO4_WIFI_LIST) ||
-			    (u.page == PICO4_SETUP_CONTROLLERS && s.pairing == 0 && pico4_pairing_missing(s.left, s.right) != 0);
-			const bool lists = list_count(u) > 0;
-			if (e.eventType == vr::VREvent_MouseButtonDown) {
-				s.pressed = pico4_tour_hit(x, y, middle_shown);
-				u.pressed_row = lists ? pico4_setup_hit_row(x, y) : -1;
-				u.pressed_arrow = lists ? pico4_setup_hit_arrow(x, y) : 0;
-				u.pressed_ipd = u.page == PICO4_SETUP_IPD ? pico4_setup_hit_ipd(x, y) : 0;
-				u.pressed_warning = u.page == PICO4_SETUP_IPD && u.ipd_warning && pico4_setup_hit_warning(x, y);
-				u.pressed_field = typing ? pico4_setup_hit_field(x, y) : 0;
-				if (u.pressed_field == 2 && u.wifi != PICO4_WIFI_PASSWORD) {
-					u.pressed_field = 0; // a name has no switch to show it
+			switch (e.eventType) {
+			case vr::VREvent_MouseMove: {
+				const int at = pico4_hits_at(&s.hits, x, y);
+				if (at != s.hover) {
+					s.hover = at;
+					dirty = true;
+				}
+				if (u.ipd_drag) {
+					slide(x);
+				}
+				break;
+			}
+			case vr::VREvent_FocusLeave:
+				s.hover = PICO4_HIT_NONE;
+				dirty = true;
+				break;
+			case vr::VREvent_MouseButtonDown:
+				s.pressed = s.hover = pico4_hits_at(&s.hits, x, y);
+				if (s.pressed == kLensSlider) {
+					u.ipd_drag = true;
+					slide(x);
 				}
 				dirty = true;
-			} else if (e.eventType == vr::VREvent_MouseButtonUp) {
-				const int was = s.pressed, was_row = u.pressed_row, was_arrow = u.pressed_arrow, was_ipd = u.pressed_ipd;
-				const int was_field = u.pressed_field;
-				const bool was_warning = u.pressed_warning;
-				s.pressed = PICO4_TOUR_NONE;
-				u.pressed_row = -1;
-				u.pressed_arrow = 0;
-				u.pressed_ipd = 0;
-				u.pressed_field = 0;
-				u.pressed_warning = false;
-				dirty = true;
-				if (was_warning && u.ipd_warning && pico4_setup_hit_warning(x, y)) {
-					u.ipd_confirmed = !u.ipd_confirmed;
-				} else if (was_field != 0 && typing && was_field == pico4_setup_hit_field(x, y)) {
-					if (was_field == 1 && !u.keyboard) {
-						keyboard(true);
-					} else if (was_field == 2) {
-						u.reveal = !u.reveal;
-					}
-				} else if (was != PICO4_TOUR_NONE && was == pico4_tour_hit(x, y, middle_shown)) {
-					press_setup(was);
-				} else if (was_row >= 0 && lists && was_row == pico4_setup_hit_row(x, y)) {
-					choose_row(was_row);
-				} else if (was_arrow != 0 && lists && was_arrow == pico4_setup_hit_arrow(x, y)) {
-					u.list_page = pico4_setup_list_turn(u.list_page, was_arrow, list_count(u));
-				} else if (was_ipd != 0 && was_ipd == pico4_setup_hit_ipd(x, y)) {
-					lens(was_ipd);
+				break;
+			case vr::VREvent_MouseButtonUp: {
+				const int was = s.pressed;
+				s.pressed = PICO4_HIT_NONE;
+				if (u.ipd_drag) {
+					u.ipd_drag = false;
+				} else if (was != PICO4_HIT_NONE && was == pico4_hits_at(&s.hits, x, y)) {
+					act(was);
 				}
+				dirty = true;
+				break;
+			}
+			case vr::VREvent_ScrollDiscrete: {
+				const float dx = e.data.scroll.xdelta, dy = e.data.scroll.ydelta;
+				if (u.page == PICO4_SETUP_IPD && dx != 0) {
+					lens(dx > 0 ? 1 : -1);
+				} else if (dy != 0 && fabsf(dy) >= fabsf(dx) && list_count(u) > 0) {
+					u.first = pico4_list_scroll(u.first, dy > 0 ? -1 : 1, kListRows, list_count(u));
+					s.hover = pico4_hits_at(&s.hits, x, y);
+					dirty = true;
+				}
+				break;
+			}
+			default: break;
 			}
 		}
 		while (system->PollNextEvent(&e, sizeof(e))) {
@@ -1331,7 +1341,7 @@ main(int argc, char **argv)
 			if (u.scan_job.status == 0) {
 				pico4_setup_network found[32];
 				u.nets.assign(found, found + pico4_setup_parse_networks(u.scan_job.output.c_str(), found, 32));
-				u.list_page = pico4_setup_list_turn(u.list_page, 0, list_count(u));
+				u.first = pico4_list_scroll(u.first, 0, kListRows, list_count(u));
 			}
 			u.scanned = true;
 			dirty = true;
@@ -1360,9 +1370,10 @@ main(int argc, char **argv)
 			u.wifi_message = texts.steam_text("Settings_Internet_Connection_Successful", "Connection successful!");
 			wifi_step(PICO4_WIFI_LIST);
 		}
-		if (u.active && (u.wifi == PICO4_WIFI_JOINING || u.keyboard) && now >= next_frame_draw) {
-			// The spinner's and the caret's motion.
-			next_frame_draw = now + 0.05;
+		// What moves: the spinners, the caret, the pairing's countdown.
+		const bool moving = u.wifi == PICO4_WIFI_JOINING || u.keyboard || (u.page == PICO4_SETUP_CONTROLLERS && (s.pairing != 0 || !s.known));
+		if (u.active && moving && now >= next_frame_draw) {
+			next_frame_draw = now + 1.0 / 15;
 			dirty = true;
 		}
 		if (u.active && u.page == PICO4_SETUP_WIFI && u.wifi_on && now >= u.next_scan && !u.connect_job.running()) {
@@ -1378,7 +1389,7 @@ main(int argc, char **argv)
 			}
 			dirty = true;
 		}
-		if (u.ipd_target >= 0 && u.ipd >= 0 && u.ipd_target != u.ipd && !u.ipd_job.running()) {
+		if (u.ipd_target >= 0 && u.ipd >= 0 && u.ipd_target != u.ipd && !u.ipd_job.running() && !u.ipd_drag) {
 			char mm[16];
 			snprintf(mm, sizeof(mm), "%d.%02d", u.ipd_target / 100, u.ipd_target % 100);
 			u.ipd_job.start({"pico4-lens", "set", mm});
@@ -1402,18 +1413,35 @@ main(int argc, char **argv)
 		}
 		if (pair.poll() && pair.done) {
 			const int result = pair.answers.empty() ? -1 : pico4_pairing_answer(pair.answers.back().c_str());
-			if (result != 1 && !s.hands_free) {
-				s.message = texts.our("controller_pair_failed");
+			if (result == 1) {
+				// Connected now, before the next status: the next listening takes the other hand.
+				(s.pairing == 1 ? s.left : s.right) = true;
 			}
 			s.pairing = 0;
 			next_status = 0; // the new state, now
 			dirty = true;
 		}
-		// Hands-free pairing: nothing points at the panel while no controller is there.
-		if (u.active && s.known && !s.left && !s.right && s.pairing == 0 && now - started >= PICO4_PAIRING_WAIT_S) {
-			s.hands_free = true;
-			s.last_hands_free = pico4_pairing_hands_free(false, false, s.last_hands_free);
-			start_pairing(s.last_hands_free);
+		// The pairing page listens by itself, hand after hand, until both are there; elsewhere, with no
+		// controller left (switched off meanwhile), nothing can point at the panel: back to it.
+		if (u.active && s.known && s.pairing == 0 && !pair.active() && !(s.left && s.right) && now >= next_pair_try) {
+			if (u.page == PICO4_SETUP_CONTROLLERS) {
+				int hand = pico4_pairing_missing(s.left, s.right);
+				if (hand == 0) {
+					hand = s.last_hands_free = pico4_pairing_hands_free(false, false, s.last_hands_free);
+				}
+				start_pairing(hand);
+			} else if (!s.left && !s.right) {
+				enter(PICO4_SETUP_CONTROLLERS);
+			}
+		}
+		// Both there: a moment to see it, then the lenses.
+		if (u.active && u.page == PICO4_SETUP_CONTROLLERS && s.left && s.right) {
+			if (s.both_at == 0) {
+				s.both_at = now;
+				dirty = true;
+			} else if (now - s.both_at >= kBothShown) {
+				enter(PICO4_SETUP_IPD);
+			}
 		}
 		if (now >= next_oobe) {
 			next_oobe = now + 5;
@@ -1435,7 +1463,7 @@ main(int argc, char **argv)
 			show();
 			u.active = true;
 			u.language = std::max(0, pico4_setup_language_index(texts.language.c_str()));
-			enter(PICO4_SETUP_WELCOME);
+			enter(pico4_setup_first(s.left, s.right));
 			printf("pico4-onboarding: setup started in %s\n", texts.language.c_str());
 			fflush(stdout);
 			// SteamVR waits for nobody meanwhile; the room view follows once its system UI is up.
