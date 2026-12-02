@@ -3,8 +3,6 @@
 [Unit]
 Description=Check for a newer release of the headset's system
 Documentation=https://github.com/overpressure/overpressure/blob/main/docs/internals/updates.md#the-updater
-Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=oneshot

@@ -70,7 +70,10 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(unit["Service"]["Type"], "oneshot")
         self.assertEqual(unit["Service"]["ExecStart"], "/usr/bin/overpressure-update %i")
         self.assertEqual(unit["Service"]["IOSchedulingClass"], "idle")
-        self.assertIn("network-online.target", unit["Unit"]["After"])
+        # At once when pressed: no wait for network-online.target, which networkd may hold for minutes.
+        for name in ("overpressure-update@.service", "overpressure-update-check.service"):
+            waits = [self.unit(name)["Unit"].get(key, "") for key in ("After", "Wants", "Requires")]
+            self.assertFalse([w for w in waits if "network-online" in w], name)
 
     def test_the_daily_check_fails_quietly_and_is_enabled(self):
         check = self.unit("overpressure-update-check.service")
