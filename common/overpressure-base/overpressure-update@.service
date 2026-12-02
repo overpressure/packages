@@ -1,0 +1,15 @@
+# A step of overpressure's updater (check, download or install: overpressure's docs/internals/updates.md, "The
+# updater"), which Overpressure Settings starts for the session's user (50-overpressure-update.rules). A download
+# runs on with the dashboard closed; install restarts into the recovery, which installs the update.
+[Unit]
+Description=overpressure's updater: %i
+Documentation=https://github.com/overpressure/overpressure/blob/main/docs/internals/updates.md#the-updater
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/overpressure-update %i
+# Behind the session: the headset stays playable while it downloads.
+Nice=10
+IOSchedulingClass=idle

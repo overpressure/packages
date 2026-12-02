@@ -8,3 +8,4 @@ enable overpressure-storage-ro.service
 enable overpressure-usb-link.service
 enable overpressure-usb-internet.service
 enable overpressure-boot-ok.service
+enable overpressure-update-check.timer

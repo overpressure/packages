@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Unlicense
+// The session's user (the active, local one: the headset's own session, whichever flavour names it) starts the
+// updater's three steps without a password, as Overpressure Settings does; nothing else of systemd's units.
+polkit.addRule(function (action, subject) {
+	var units = [
+		"overpressure-update@check.service",
+		"overpressure-update@download.service",
+		"overpressure-update@install.service",
+	];
+	if (action.id === "org.freedesktop.systemd1.manage-units" && action.lookup("verb") === "start" &&
+		units.indexOf(action.lookup("unit")) >= 0 && subject.local && subject.active) {
+		return polkit.Result.YES;
+	}
+});

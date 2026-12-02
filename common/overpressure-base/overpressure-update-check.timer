@@ -1,0 +1,13 @@
+# A check for a newer release once a day, and after a start that missed one; spread over an hour, so that headsets
+# do not all ask at once. Nothing is downloaded: the owner chooses that in Overpressure Settings.
+[Unit]
+Description=Check for a newer release of the headset's system daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+OnBootSec=10min
+
+[Install]
+WantedBy=timers.target
