@@ -15,6 +15,11 @@
  *   to press. With no controller connected 20 s after the start, the laser cannot reach anything:
  *   the page comes up in front of the wearer and the station listens for one controller after the
  *   other. pico4-onboarding pairs them itself during the first-run setup.
+ * - Updates. The system's updates come from overpressure's updater, not Valve's: the installed
+ *   release, a newer one on its channel with its notes, the download's progress (it goes on with the
+ *   dashboard closed), Restart and install, and a failure's reason with Try again. The page reads
+ *   `overpressure-update status` while it shows and starts the updater's units
+ *   (overpressure-update@STEP.service), which the session may start (overpressure-base's polkit rule).
  *
  * In Steam's language, with the texts of pico4-onboarding.strings. Nothing of Valve's is linked:
  * libopenvr_api.so is opened at run time.
@@ -29,8 +34,10 @@
 
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -78,13 +85,100 @@ struct Controllers
 	int pressed = PICO4_CONTROLLERS_NONE;
 };
 
+//! A program run beside the loop: its output read as it comes, its end found without waiting.
+struct Child
+{
+	pid_t pid = -1;
+	int fd = -1;
+	std::string out;
+	int status = -1; //!< its exit status once it ended; -1 for a signal
+
+	//! Start @p argv (stdout kept with @p capture, else dropped); false when it could not start.
+	bool start(const char *const argv[], bool capture)
+	{
+		int p[2] = {-1, -1};
+		if (capture && pipe2(p, O_CLOEXEC) != 0) {
+			return false;
+		}
+		pid = fork();
+		if (pid == 0) {
+			const int null = open("/dev/null", O_RDWR);
+			dup2(capture ? p[1] : null, 1);
+			dup2(null, 2);
+			execvp(argv[0], const_cast<char *const *>(argv));
+			_exit(127);
+		}
+		if (capture) {
+			close(p[1]);
+			if (pid < 0) {
+				close(p[0]);
+			} else {
+				fcntl(p[0], F_SETFL, O_NONBLOCK);
+				fd = p[0];
+			}
+		}
+		out.clear();
+		status = -1;
+		return pid > 0;
+	}
+
+	//! True once it ended, in this call: its output is in out, its exit status in status.
+	bool poll()
+	{
+		if (pid <= 0) {
+			return false;
+		}
+		if (fd >= 0) {
+			char buf[4096];
+			ssize_t n;
+			while ((n = read(fd, buf, sizeof(buf))) > 0) {
+				out.append(buf, (size_t)n);
+			}
+			if (n == 0) {
+				close(fd);
+				fd = -1;
+			}
+		}
+		int st;
+		if (fd >= 0 || waitpid(pid, &st, WNOHANG) != pid) {
+			return false;
+		}
+		pid = -1;
+		status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+		return true;
+	}
+
+	bool active() const { return pid > 0; }
+};
+
+struct Updates
+{
+	struct pico4_updates status = {};
+	bool pressed = false;
+	const char *message = nullptr; //!< a failure's text key
+	Child reader;  //!< overpressure-update status
+	Child starter; //!< systemctl start of a step's unit
+	double next = 0; //!< when to read the status again
+};
+
 struct State
 {
 	enum pico4_settings_page page = PICO4_SETTINGS_LENSES;
 	int pressed_entry = PICO4_SETTINGS_NONE;
 	Lenses lens;
 	Controllers ctl;
+	Updates up;
 };
+
+//! Start the updater's step @p step (its unit, which the session may start), without waiting for it.
+void
+start_step(Updates &u, const char *step)
+{
+	const std::string unit = std::string("overpressure-update@") + step + ".service";
+	const char *const argv[] = {"systemctl", "start", "--no-block", unit.c_str(), nullptr};
+	u.message = u.starter.start(argv, false) ? nullptr : "updates_start_failed";
+	u.next = 0; // its first status, now
+}
 
 std::string
 presets_path()
@@ -317,7 +411,97 @@ draw_controllers(cairo_t *c, const Controllers &s, const Texts &t, bool close, i
 	}
 }
 
-const char *const kPageTitles[PICO4_SETTINGS_PAGES] = {"setup_ipd_title", "controllers_title"};
+//! The updates' button's text key for the step @p action starts in @p u's state.
+const char *
+updates_button(const struct pico4_updates &u, const char *action)
+{
+	if (u.state == PICO4_UPDATES_FAILED) {
+		return "updates_retry";
+	}
+	return strcmp(action, "download") == 0 ? "updates_download" : strcmp(action, "install") == 0 ? "updates_install" : "updates_check";
+}
+
+//! The updates' page, in the page's pixels from its margin.
+void
+draw_updates(cairo_t *c, const Updates &u, const Texts &t)
+{
+	const struct pico4_updates &s = u.status;
+	const double w = PICO4_UPDATES_W;
+	if (s.installed[0] != '\0') {
+		colour(c, kDim);
+		pico4_text::draw(c, fill(t.our("updates_installed"), s.installed), 0, 0, w, 22, false);
+	}
+	std::string head, body;
+	bool failed = false;
+	switch (s.state) {
+	case PICO4_UPDATES_IDLE: head = s.current ? t.our("updates_current") : ""; break;
+	case PICO4_UPDATES_CHECKING: head = t.our("updates_checking"); break;
+	case PICO4_UPDATES_AVAILABLE:
+		head = fill(t.our("updates_available"), s.title[0] != '\0' ? s.title : s.version);
+		body = s.notes;
+		break;
+	case PICO4_UPDATES_DOWNLOADING: head = fill(t.our("updates_downloading"), s.version); break;
+	case PICO4_UPDATES_READY:
+		head = fill(t.our("updates_ready"), s.version);
+		body = t.our("updates_ready_how");
+		break;
+	case PICO4_UPDATES_INSTALLING: head = t.our("updates_installing"); break;
+	case PICO4_UPDATES_FAILED:
+		head = fill(t.our("updates_failed"), s.reason);
+		failed = true;
+		break;
+	default: head = "..."; break;
+	}
+	double y = 60;
+	if (failed) {
+		cairo_set_source_rgb(c, 0.95, 0.55, 0.45);
+	} else {
+		colour(c, kWhite);
+	}
+	if (!head.empty()) {
+		y += pico4_text::draw(c, head, 0, y, w, 30, true) + 24;
+	}
+	if (s.state == PICO4_UPDATES_DOWNLOADING) {
+		// The bar, its bytes, and that it goes on without the dashboard.
+		rounded(c, 0, y, w, 16, 8);
+		cairo_set_source_rgb(c, 0.30, 0.33, 0.37);
+		cairo_fill(c);
+		const double done = pico4_updates_fraction(&s);
+		if (done > 0) {
+			rounded(c, 0, y, w * done > 16 ? w * done : 16, 16, 8);
+			cairo_set_source_rgb(c, 0.27, 0.56, 0.90);
+			cairo_fill(c);
+		}
+		y += 34;
+		if (s.total > 0) {
+			char bytes[64];
+			snprintf(bytes, sizeof(bytes), "%lld / %lld MB", s.done >> 20, s.total >> 20);
+			colour(c, kDim);
+			y += pico4_text::draw(c, bytes, 0, y, w, 22, false) + 20;
+		}
+		colour(c, kText);
+		pico4_text::draw(c, t.our("updates_background"), 0, y, w, 22, false);
+	} else if (!body.empty()) {
+		// A release's notes may run long: they stop above the button.
+		cairo_save(c);
+		cairo_rectangle(c, 0, y, w, PICO4_UPDATES_BUTTON_Y - 20 - y);
+		cairo_clip(c);
+		colour(c, kText);
+		pico4_text::draw(c, body, 0, y, w, 22, false);
+		cairo_restore(c);
+	}
+	const char *action = pico4_updates_action(&s);
+	if (action != nullptr) {
+		button(c, PICO4_UPDATES_BUTTON_X, PICO4_UPDATES_BUTTON_Y, PICO4_UPDATES_BUTTON_W, PICO4_UPDATES_BUTTON_H,
+		       t.our(updates_button(s, action)), u.pressed, true);
+	}
+	if (u.message != nullptr) {
+		cairo_set_source_rgb(c, 0.95, 0.55, 0.45);
+		pico4_text::draw(c, t.our(u.message), 0, PICO4_UPDATES_BUTTON_Y + 20, PICO4_UPDATES_BUTTON_X - 20, 22, false);
+	}
+}
+
+const char *const kPageTitles[PICO4_SETTINGS_PAGES] = {"setup_ipd_title", "controllers_title", "updates_title"};
 
 void
 title(cairo_t *c, const std::string &text, double x, double w)
@@ -355,9 +539,12 @@ draw_tab(cairo_surface_t *surface, const State &s, const Texts &t)
 	cairo_translate(c, PICO4_SETTINGS_PAGE_X, PICO4_SETTINGS_PAGE_Y);
 	if (s.page == PICO4_SETTINGS_LENSES) {
 		draw_lenses(c, s.lens, t);
-	} else {
+	} else if (s.page == PICO4_SETTINGS_CONTROLLERS) {
 		cairo_translate(c, PICO4_CONTROLLERS_MARGIN, 0);
 		draw_controllers(c, s.ctl, t, false, PICO4_CONTROLLERS_NONE);
+	} else {
+		cairo_translate(c, PICO4_UPDATES_MARGIN, 0);
+		draw_updates(c, s.up, t);
 	}
 	cairo_restore(c);
 	cairo_destroy(c);
@@ -476,6 +663,34 @@ controllers_event(Controllers &s, const vr::VREvent_t &e, double x, double y, bo
 	return PICO4_CONTROLLERS_NONE;
 }
 
+//! A mouse event on the updates' page at (@p x, @p y) of the page; its button starts the next step.
+bool
+updates_event(Updates &u, const vr::VREvent_t &e, double x, double y)
+{
+	const char *action = pico4_updates_action(&u.status);
+	const bool on = pico4_updates_hit(x, y, action != nullptr);
+	if (e.eventType == vr::VREvent_MouseButtonDown) {
+		u.pressed = on;
+		return true;
+	}
+	if (e.eventType == vr::VREvent_MouseButtonUp) {
+		if (u.pressed && on && !u.starter.active()) {
+			start_step(u, action);
+		}
+		u.pressed = false;
+		return true;
+	}
+	return false;
+}
+
+//! @p text into the status field @p field, cut to its size.
+template <size_t N>
+void
+put(char (&field)[N], const char *text)
+{
+	snprintf(field, N, "%s", text);
+}
+
 int
 render(const char *dir, const char *language)
 {
@@ -512,6 +727,35 @@ render(const char *dir, const char *language)
 	s.ctl.hands_free = true;
 	draw_front(front, s.ctl, t);
 	save(front, "settings-front-pairing");
+	// The updates' page in each state that shows more than a line.
+	s.page = PICO4_SETTINGS_UPDATES;
+	struct pico4_updates &u = s.up.status;
+	u.state = PICO4_UPDATES_AVAILABLE;
+	put(u.installed, "2026.12.0b1");
+	put(u.version, "2026.12.0b2");
+	put(u.title, "PICO 4 2026.12.0 beta 2");
+	put(u.notes, "Changes\n- Updates from Overpressure Settings, over the headset's own network\n- The recovery installs a "
+	             "signed update without a computer\n- Lens distance presets keep their place");
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-available");
+	u.state = PICO4_UPDATES_DOWNLOADING;
+	u.done = 1200ll << 20;
+	u.total = 2900ll << 20;
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-downloading");
+	u.state = PICO4_UPDATES_READY;
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-ready");
+	u.state = PICO4_UPDATES_FAILED;
+	put(u.step, "install");
+	put(u.reason, "the battery is below 40 %: charge the headset or plug it in, then try again");
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-failed");
+	u.state = PICO4_UPDATES_IDLE;
+	u.current = true;
+	put(u.installed, "2026.12.0b2");
+	draw_tab(tab, s, t);
+	save(tab, "settings-updates-current");
 	cairo_surface_destroy(tab);
 	cairo_surface_destroy(front);
 	return r;
@@ -646,6 +890,8 @@ main(int argc, char **argv)
 			}
 			if (s.page == PICO4_SETTINGS_LENSES) {
 				tab_dirty = lenses_event(l, e, px, py) || tab_dirty;
+			} else if (s.page == PICO4_SETTINGS_UPDATES) {
+				tab_dirty = updates_event(s.up, e, px - PICO4_UPDATES_MARGIN, py) || tab_dirty;
 			} else if (e.eventType == vr::VREvent_MouseButtonDown || e.eventType == vr::VREvent_MouseButtonUp) {
 				const int done = controllers_event(k, e, px - PICO4_CONTROLLERS_MARGIN, py, false);
 				if (done == PICO4_CONTROLLERS_PAIR_LEFT || done == PICO4_CONTROLLERS_PAIR_RIGHT) {
@@ -771,6 +1017,29 @@ main(int argc, char **argv)
 		}
 		if (front_shown) {
 			placement.follow(overlay, system, front, now);
+		}
+
+		// The updater: its status every second while its page shows, and a step's start.
+		Updates &u = s.up;
+		if (u.starter.poll()) {
+			if (u.starter.status != 0) {
+				u.message = "updates_start_failed";
+			}
+			u.next = 0;
+			tab_dirty = true;
+		}
+		if (visible && s.page == PICO4_SETTINGS_UPDATES && !u.reader.active() && now >= u.next) {
+			u.next = now + 1;
+			const char *const argv[] = {"overpressure-update", "status", nullptr};
+			u.reader.start(argv, true);
+		}
+		if (u.reader.poll()) {
+			struct pico4_updates latest;
+			if (u.reader.status == 0 && pico4_updates_parse(u.reader.out.c_str(), &latest) &&
+			    memcmp(&latest, &u.status, sizeof(latest)) != 0) {
+				u.status = latest;
+				tab_dirty = true;
+			}
 		}
 
 		// Once before anyone looks, so that the tab never opens blank.

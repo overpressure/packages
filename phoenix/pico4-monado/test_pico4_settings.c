@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSL-1.0
 /*
  * Overpressure Settings' menu, its controllers' page and when that page comes up in front of the
- * wearer.
+ * wearer, and its updates' page: the updater's status read, and the step its button starts.
  */
 #include "pico4_pairing.h"
 #include "pico4_settings.h"
@@ -25,8 +25,11 @@ main(void)
 	// The menu: one entry per page, nothing between or below them, nothing on the page side.
 	EXPECT(pico4_settings_menu_hit(100, 120) == PICO4_SETTINGS_LENSES);
 	EXPECT(pico4_settings_menu_hit(100, 200) == PICO4_SETTINGS_CONTROLLERS);
+	EXPECT(pico4_settings_menu_hit(100, 280) == PICO4_SETTINGS_UPDATES);
 	EXPECT(pico4_settings_menu_hit(100, 180) == PICO4_SETTINGS_NONE);
-	EXPECT(pico4_settings_menu_hit(100, 300) == PICO4_SETTINGS_NONE);
+	EXPECT(pico4_settings_menu_hit(100, 256) == PICO4_SETTINGS_NONE);
+	EXPECT(pico4_settings_menu_hit(100, 360) == PICO4_SETTINGS_NONE);
+	EXPECT(PICO4_SETTINGS_ENTRY_Y + PICO4_SETTINGS_PAGES * PICO4_SETTINGS_ENTRY_STEP <= PICO4_SETTINGS_H);
 	EXPECT(pico4_settings_menu_hit(100, 60) == PICO4_SETTINGS_NONE);
 	EXPECT(pico4_settings_menu_hit(400, 120) == PICO4_SETTINGS_NONE);
 	// Both pages fit beside the menu.
@@ -50,6 +53,52 @@ main(void)
 	EXPECT(!pico4_settings_rescue(false, true, true, false, 0, 25, PICO4_PAIRING_WAIT_S));
 	EXPECT(!pico4_settings_rescue(false, true, false, false, 1, 25, PICO4_PAIRING_WAIT_S));
 	EXPECT(!pico4_settings_rescue(false, true, false, false, 0, 5, PICO4_PAIRING_WAIT_S));
+
+	// The updater's status, as overpressure-update status prints it (json.dumps, indent 1, keys sorted, ASCII).
+	struct pico4_updates u;
+	EXPECT(pico4_updates_parse("{\n \"available\": {\n  \"bytes\": 10240,\n  \"notes\": \"Changes\\n- \\\"fast\\\" \\u00fcber \\u20ac \\ud83d\\ude00\",\n"
+	                           "  \"title\": \"PICO 4 2026.12.0 beta 2\",\n  \"version\": \"2026.12.0b2\"\n },\n"
+	                           " \"installed\": \"2026.12.0b1\",\n \"pid\": 42,\n \"state\": \"available\",\n \"time\": 1796167985\n}\n",
+	                           &u));
+	EXPECT(u.state == PICO4_UPDATES_AVAILABLE);
+	EXPECT(strcmp(u.installed, "2026.12.0b1") == 0);
+	EXPECT(strcmp(u.version, "2026.12.0b2") == 0);
+	EXPECT(strcmp(u.title, "PICO 4 2026.12.0 beta 2") == 0);
+	EXPECT(strcmp(u.notes, "Changes\n- \"fast\" \xC3\xBC" "ber \xE2\x82\xAC \xF0\x9F\x98\x80") == 0);
+	EXPECT(strcmp(pico4_updates_action(&u), "download") == 0);
+	EXPECT(!u.current);
+	// A download's bytes; no button while it runs.
+	EXPECT(pico4_updates_parse("{\"done\": 1048576, \"part\": \"packages\", \"state\": \"downloading\", \"total\": 4194304}", &u));
+	EXPECT(u.state == PICO4_UPDATES_DOWNLOADING && u.done == 1048576 && u.total == 4194304);
+	EXPECT(pico4_updates_fraction(&u) == 0.25);
+	EXPECT(pico4_updates_action(&u) == NULL);
+	// Idle after a check: Check again; ready: Restart and install; installing: nothing.
+	EXPECT(pico4_updates_parse("{\"current\": true, \"installed\": \"2026.12.0b2\", \"state\": \"idle\"}", &u));
+	EXPECT(u.current && strcmp(pico4_updates_action(&u), "check") == 0);
+	EXPECT(pico4_updates_fraction(&u) == 0);
+	EXPECT(pico4_updates_parse("{\"available\": {\"version\": \"2026.12.0b2\"}, \"state\": \"ready\"}", &u));
+	EXPECT(strcmp(pico4_updates_action(&u), "install") == 0 && strcmp(u.version, "2026.12.0b2") == 0);
+	EXPECT(pico4_updates_parse("{\"state\": \"installing\"}", &u) && pico4_updates_action(&u) == NULL);
+	// A failure: its reason, and the step that failed again.
+	EXPECT(pico4_updates_parse("{\"reason\": \"the battery is below 40 %\", \"state\": \"failed\", \"step\": \"install\"}", &u));
+	EXPECT(strcmp(u.reason, "the battery is below 40 %") == 0 && strcmp(pico4_updates_action(&u), "install") == 0);
+	EXPECT(pico4_updates_parse("{\"reason\": \"the step stopped\", \"state\": \"failed\"}", &u));
+	EXPECT(strcmp(pico4_updates_action(&u), "check") == 0);
+	// A key inside a string is no key; an unknown state, no state, cut-off text.
+	EXPECT(pico4_updates_parse("{\"reason\": \"\\\"state\\\": \\\"ready\\\"\", \"state\": \"checking\"}", &u));
+	EXPECT(u.state == PICO4_UPDATES_CHECKING && strcmp(u.reason, "\"state\": \"ready\"") == 0);
+	EXPECT(pico4_updates_parse("{\"state\": \"later\"}", &u) && u.state == PICO4_UPDATES_UNKNOWN && pico4_updates_action(&u) == NULL);
+	EXPECT(!pico4_updates_parse("{}", &u));
+	EXPECT(!pico4_updates_parse("", &u));
+	char cut[8];
+	EXPECT(!pico4_json_field("{\"title\": \"no end", "title", cut, sizeof(cut)));
+	EXPECT(pico4_json_field("{\"title\": \"a long title\"}", "title", cut, sizeof(cut)) && strcmp(cut, "a long ") == 0);
+	// The button fits on the page, and only where it is shown.
+	EXPECT(PICO4_UPDATES_BUTTON_Y + PICO4_UPDATES_BUTTON_H <= PICO4_PANEL_H);
+	EXPECT(PICO4_UPDATES_BUTTON_X >= 0);
+	EXPECT(pico4_updates_hit(PICO4_UPDATES_BUTTON_X + 10, PICO4_UPDATES_BUTTON_Y + 10, true));
+	EXPECT(!pico4_updates_hit(PICO4_UPDATES_BUTTON_X + 10, PICO4_UPDATES_BUTTON_Y + 10, false));
+	EXPECT(!pico4_updates_hit(PICO4_UPDATES_BUTTON_X - 10, PICO4_UPDATES_BUTTON_Y + 10, true));
 
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);
