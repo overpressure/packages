@@ -316,13 +316,23 @@ struct Frame
 	double now = 0;               //!< for what moves (spinners, the caret)
 };
 
-//! The panel's background.
+//! The panel's corners, rounded as the client's window's.
+constexpr double kPanelR = 32;
+
+/*!
+ * The panel's background, its corners round: outside them the panel is clear (SteamVR blends the
+ * texture's alpha), and all that is drawn after stays inside (the clip stays until the end).
+ */
 inline void
 background(cairo_t *c, const Frame &f)
 {
+	cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(c);
+	cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+	pico4_overlay::rounded(c, 0, 0, f.w, f.h, kPanelR);
+	cairo_clip(c);
 	set(c, kBg);
-	cairo_rectangle(c, 0, 0, f.w, f.h);
-	cairo_fill(c);
+	cairo_paint(c);
 }
 
 /*!

@@ -929,6 +929,25 @@ test_station_control(void)
 	EXPECT(strcmp(got, "timeout left") == 0 && s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
 	close(fd);
 
+	// The other hand reconnecting while the right one is paired: told once, and the pairing goes on.
+	s.count = 0;
+	fd = control_client(c, path, "pair right 30", log, sizeof(log));
+	control_answer(fd, got, sizeof(got));
+	EXPECT(pico4_station_control_step(c, 1500, log, sizeof(log)) == 0); // the left one, connected before
+	s.controllers[0].connects = 5;
+	EXPECT(pico4_station_control_step(c, 2000, log, sizeof(log)) > 0);
+	control_answer(fd, got, sizeof(got));
+	EXPECT(strcmp(got, "connected left TESTSERIAL0000001") == 0 && s.count == 1);
+	EXPECT(pico4_station_control_step(c, 2500, log, sizeof(log)) == 0);
+	s.controllers[1].connected = true;
+	s.controllers[1].connects = 1;
+	snprintf(s.controllers[1].serial, sizeof(s.controllers[1].serial), "TESTSERIAL0000002");
+	EXPECT(pico4_station_control_step(c, 3000, log, sizeof(log)) > 0);
+	control_answer(fd, got, sizeof(got));
+	EXPECT(strcmp(got, "paired right TESTSERIAL0000002") == 0 && s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
+	close(fd);
+	s.controllers[1] = (struct pico4_station_controller){0};
+
 	// A client that hangs up stops the pairing; nothing is sent to it.
 	s.count = 0;
 	fd = control_client(c, path, "pair right", log, sizeof(log));

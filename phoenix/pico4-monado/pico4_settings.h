@@ -16,12 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The whole tab, in its pixels, y down.
-#define PICO4_SETTINGS_W 1100
-#define PICO4_SETTINGS_H 620
+// The whole tab, in its pixels, y down, and its width in metres (the pixels' size sets the type's).
+#define PICO4_SETTINGS_W 1375
+#define PICO4_SETTINGS_H 775
+#define PICO4_SETTINGS_M 2.75f
 // The panel in front of the wearer for pairing.
-#define PICO4_FRONT_W 800
-#define PICO4_FRONT_H 600
+#define PICO4_FRONT_W 1000
+#define PICO4_FRONT_H 750
+#define PICO4_FRONT_M 1.2f
 
 enum pico4_settings_page
 {

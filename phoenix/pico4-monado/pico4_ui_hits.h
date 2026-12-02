@@ -88,6 +88,24 @@ pico4_list_scroll(int first, int delta, int visible, int count)
 	return to < 0 ? 0 : to;
 }
 
+/*!
+ * Whole steps from SteamVR's smooth scrolling (VREvent_ScrollSmooth, the thumbstick held over a
+ * panel): its deltas come each frame, 1.0 a wheel's notch (as gamescope takes them), and add up in
+ * @p acc until a step is whole; the rest waits for the next. Turning back drops what the other way
+ * had gathered. Positive is up, or left.
+ */
+static inline int
+pico4_scroll_steps(float *acc, float delta)
+{
+	if ((delta > 0 && *acc < 0) || (delta < 0 && *acc > 0)) {
+		*acc = 0;
+	}
+	*acc += delta;
+	const int steps = (int)*acc; // toward zero
+	*acc -= (float)steps;
+	return steps;
+}
+
 //! The first row that shows @p row, from @p first, with @p visible rows shown of @p count: the chosen row in view.
 static inline int
 pico4_list_reveal(int first, int row, int visible, int count)

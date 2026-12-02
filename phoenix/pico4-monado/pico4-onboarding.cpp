@@ -224,7 +224,7 @@ enum Id
 
 constexpr double kSide = pico4_ui::kSide;
 //! A list's window: four rows between the top bar and the footer.
-constexpr int kListRows = 4;
+constexpr int kListRows = 6;
 constexpr double kListY = pico4_ui::kTopbarH + 24, kListH = kListRows * pico4_ui::kRowH;
 //! Seconds the pairing page shows both controllers before the lenses come.
 constexpr double kBothShown = 1.6;
@@ -432,8 +432,10 @@ draw_ipd(cairo_t *c, const Frame &f, State &s, const Texts &t)
 {
 	Setup &u = s.setup;
 	page_top(c, f, t, u, t.our("setup_ipd_title"));
-	// A Siemens star: its black and white wedges blur together while the lenses are not set.
-	const double sx = kSide, sy = kTopbarH + 32, ss = 300, cx = sx + ss / 2, cy = sy + ss / 2;
+	// A Siemens star: its black and white wedges blur together while the lenses are not set. It and the
+	// column beside it stand in the middle of the room above the footer.
+	const double room = f.h - kFooterH - kTopbarH, ss = 380, column = 116 + 140 + 16 + kButtonH;
+	const double sx = kSide, sy = kTopbarH + (room - ss) / 2, cx = sx + ss / 2, cy = sy + ss / 2;
 	cairo_save(c);
 	pico4_overlay::rounded(c, sx, sy, ss, ss, 24);
 	cairo_clip(c);
@@ -458,10 +460,11 @@ draw_ipd(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		snprintf(mm, sizeof(mm), "\xE2\x80\xA6");
 	}
 	set(c, shown >= 0 && shown < PICO4_SETUP_IPD_CLOSE ? kOrange : kText);
-	pico4_text::line(c, mm, x, sy - 6, 320, 96, true);
+	const double top = sy + (ss - column) / 2;
+	pico4_text::line(c, mm, x, top - 6, 320, 96, true);
 	set(c, kMuted);
-	pico4_text::line(c, "mm", x + text_width(c, mm, 96, true) + 12, sy + 46, 80, 36, false);
-	const double slot_y = sy + 116, slot_h = 140;
+	pico4_text::line(c, "mm", x + text_width(c, mm, 96, true) + 12, top + 46, 80, 36, false);
+	const double slot_y = top + 116, slot_h = 140;
 	if (u.ipd_warning) {
 		const bool hover = f.hover == kLensWarning || f.pressed == kLensWarning;
 		fill_box(c, x, slot_y, w, slot_h, 16, kWarnBg);
@@ -470,9 +473,11 @@ draw_ipd(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		cairo_set_line_width(c, hover ? 2 : 1);
 		cairo_stroke(c);
 		set(c, kWarnText);
-		pico4_text::draw(c, t.our("lens_close_short"), x + 20, slot_y + 12, w - 40, kSmall, false);
-		tick_box(c, x + 20, slot_y + slot_h - 50, 34, u.ipd_confirmed, kWarnHeading);
-		line_mid(c, t.our("lens_closer"), x + 68, slot_y + slot_h - 33, w - 90, kSmall, true, kWarnHeading);
+		// The tick under the words, however many lines they take (the room fits two).
+		const double said = pico4_text::draw(c, t.our("lens_close_short"), x + 20, slot_y + 16, w - 40, kSmall, false);
+		const double tick_y = std::min(slot_y + 16 + said + 14, slot_y + slot_h - 48);
+		tick_box(c, x + 20, tick_y, 34, u.ipd_confirmed, kWarnHeading);
+		line_mid(c, t.our("lens_closer"), x + 68, tick_y + 17, w - 90, kSmall, true, kWarnHeading);
 		pico4_hits_add(f.hits, kLensWarning, x, slot_y, w, slot_h);
 	} else {
 		set(c, kMuted);
@@ -889,11 +894,12 @@ main(int argc, char **argv)
 	vr::HmdVector2_t scale = {{(float)PICO4_TOUR_W, (float)PICO4_TOUR_H}};
 	overlay->SetOverlayInputMethod(front, vr::VROverlayInputMethod_Mouse);
 	overlay->SetOverlayMouseScale(front, &scale);
-	overlay->SetOverlayWidthInMeters(front, 1.2f);
+	overlay->SetOverlayWidthInMeters(front, PICO4_TOUR_M);
 	// The laser reaches the panel outside the dashboard too, and it is drawn over Steam's window.
 	overlay->SetOverlayFlag(front, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, true);
-	// The thumbstick: up and down scroll a list, left and right move the lenses.
-	overlay->SetOverlayFlag(front, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
+	// The thumbstick: up and down scroll a list, left and right move the lenses. Smooth scrolling, as
+	// gamescope's windows take it: SteamVR's discrete events never reached these panels.
+	overlay->SetOverlayFlag(front, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);
 	overlay->SetOverlaySortOrder(front, 100);
 
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_TOUR_W, PICO4_TOUR_H);
@@ -922,6 +928,12 @@ main(int argc, char **argv)
 	bool view_pending = false; //!< the setup runs; its room view and closed dashboard still to come
 	bool oobe = false;
 	bool dirty = true, running = true;
+	//! A status answered since the last pairing: the next listening waits for it, or a controller that
+	//! reconnected by itself meanwhile would be listened for again, and the status never asked.
+	bool status_fresh = false;
+	size_t pair_told = 0; //!< the pairing's answers taken so far
+	float scroll_x = 0, scroll_y = 0; //!< the thumbstick's scrolling, short of a step
+	bool scroll_seen = false;
 	// The client's texts follow its first start (it unpacks itself), and the language a page set.
 	std::string texts_language = texts.language;
 	bool texts_steam = texts.steam_found;
@@ -959,6 +971,8 @@ main(int argc, char **argv)
 			s.pairing = hand;
 			s.pairing_at = now_s();
 			s.message.clear();
+			pair_told = 0;
+			status_fresh = false;
 		} else {
 			s.message = texts.our("controller_radio");
 			next_pair_try = now_s() + 3;
@@ -1271,6 +1285,7 @@ main(int argc, char **argv)
 			}
 			case vr::VREvent_FocusLeave:
 				s.hover = PICO4_HIT_NONE;
+				scroll_x = scroll_y = 0;
 				dirty = true;
 				break;
 			case vr::VREvent_MouseButtonDown:
@@ -1292,13 +1307,21 @@ main(int argc, char **argv)
 				dirty = true;
 				break;
 			}
-			case vr::VREvent_ScrollDiscrete: {
+			case vr::VREvent_ScrollSmooth: {
+				// Up and down scroll a list, left and right move the lenses (positive: up, left).
 				const float dx = e.data.scroll.xdelta, dy = e.data.scroll.ydelta;
-				if (u.page == PICO4_SETUP_IPD && dx != 0) {
-					lens(dx > 0 ? 1 : -1);
-				} else if (dy != 0 && fabsf(dy) >= fabsf(dx) && list_count(u) > 0) {
-					u.first = pico4_list_scroll(u.first, dy > 0 ? -1 : 1, kListRows, list_count(u));
-					s.hover = pico4_hits_at(&s.hits, x, y);
+				if (!scroll_seen) {
+					scroll_seen = true;
+					printf("pico4-onboarding: the thumbstick scrolls (%.2f, %.2f)\n", dx, dy);
+					fflush(stdout);
+				}
+				const bool across = fabsf(dx) > fabsf(dy);
+				const int down = across ? 0 : -pico4_scroll_steps(&scroll_y, dy);
+				const int wider = across ? -pico4_scroll_steps(&scroll_x, dx) : 0;
+				if (u.page == PICO4_SETUP_IPD && wider != 0) {
+					lens(wider);
+				} else if (down != 0 && list_count(u) > 0) {
+					u.first = pico4_list_scroll(u.first, down, kListRows, list_count(u));
 					dirty = true;
 				}
 				break;
@@ -1408,10 +1431,21 @@ main(int argc, char **argv)
 				s.known = true;
 				s.left = left;
 				s.right = right;
+				status_fresh = true;
 			}
 			status.answers.clear();
 		}
-		if (pair.poll() && pair.done) {
+		if (pair.poll()) {
+			// The other hand reconnecting by itself while this one is listened for.
+			for (; pair_told < pair.answers.size(); pair_told++) {
+				const int other = pico4_pairing_connected(pair.answers[pair_told].c_str());
+				if (other != 0) {
+					(other == 1 ? s.left : s.right) = true;
+					dirty = true;
+				}
+			}
+		}
+		if (pair.done && s.pairing != 0) {
 			const int result = pair.answers.empty() ? -1 : pico4_pairing_answer(pair.answers.back().c_str());
 			if (result == 1) {
 				// Connected now, before the next status: the next listening takes the other hand.
@@ -1423,7 +1457,8 @@ main(int argc, char **argv)
 		}
 		// The pairing page listens by itself, hand after hand, until both are there; elsewhere, with no
 		// controller left (switched off meanwhile), nothing can point at the panel: back to it.
-		if (u.active && s.known && s.pairing == 0 && !pair.active() && !(s.left && s.right) && now >= next_pair_try) {
+		if (u.active && s.known && status_fresh && s.pairing == 0 && !pair.active() && !(s.left && s.right) &&
+		    now >= next_pair_try) {
 			if (u.page == PICO4_SETUP_CONTROLLERS) {
 				int hand = pico4_pairing_missing(s.left, s.right);
 				if (hand == 0) {

@@ -922,10 +922,10 @@ struct pico4_station_control
 	struct pico4_station_ops ops;
 	struct sockaddr_un addr;
 	int64_t accepted_ms;
-	//! A pairing in progress: the hand, its connects when it started, when it ends.
+	//! A pairing in progress: the hand, its connects when it started (and the other hand's, as told), when it ends.
 	bool pairing;
 	enum pico4_station_hand hand;
-	uint32_t connects;
+	uint32_t connects, other_connects;
 	int64_t deadline_ms;
 };
 
@@ -1021,7 +1021,16 @@ follow_pairing(struct pico4_station_control *c, int64_t now_ms, char *log, size_
 	} else if (gone) {
 		snprintf(line, sizeof(line), "cancelled %s", hand_name(c->hand));
 	} else {
-		return 0;
+		// The other hand connected meanwhile: told, and the pairing goes on.
+		const enum pico4_station_hand other = c->hand == PICO4_STATION_HAND_LEFT ? PICO4_STATION_HAND_RIGHT : PICO4_STATION_HAND_LEFT;
+		struct pico4_station_controller o;
+		c->ops.get_controller(c->ops.ctx, other, &o);
+		if (!o.connected || o.connects == c->other_connects) {
+			return 0;
+		}
+		c->other_connects = o.connects;
+		snprintf(line, sizeof(line), "connected %s %s", hand_name(other), o.serial);
+		return answer(c, line, log, size);
 	}
 	// Also after a connect: the station must not stay open to other controllers.
 	if (c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR_STOP, c->hand) != 0) {
@@ -1077,14 +1086,17 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_UNPAIR, req.hand);
 		snprintf(line, sizeof(line), "%s %s", result_word(r, "unpaired"), hand_name(req.hand));
 	} else {
-		struct pico4_station_controller info;
+		struct pico4_station_controller info, other;
 		c->ops.get_controller(c->ops.ctx, req.hand, &info);
+		c->ops.get_controller(c->ops.ctx, req.hand == PICO4_STATION_HAND_LEFT ? PICO4_STATION_HAND_RIGHT : PICO4_STATION_HAND_LEFT,
+		                      &other);
 		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR, req.hand);
 		snprintf(line, sizeof(line), "%s %s", result_word(r, "pairing"), hand_name(req.hand));
 		if (r == 0) {
 			c->pairing = true;
 			c->hand = req.hand;
 			c->connects = info.connects;
+			c->other_connects = other.connects;
 			c->deadline_ms = now_ms + (int64_t)req.seconds * 1000;
 			return answer(c, line, log, size);
 		}

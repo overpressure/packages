@@ -47,13 +47,16 @@ hand_pills(cairo_t *c, const Frame &f, const pico4_panels::Texts &t, const Pairi
 
 /*!
  * The page below the top bar: both connected (a tick), or the hand to pair with its two buttons
- * and the listening's time. @p with_footer leaves the footer's room at the bottom.
+ * and the listening's time, in the middle of the room between the top bar and the bottom (or the
+ * footer, with @p with_footer).
  */
 inline void
 content(cairo_t *c, const Frame &f, const pico4_panels::Texts &t, const Pairing &p, bool with_footer,
         bool next_lenses)
 {
-	const double w = f.w, top = kTopbarH + (with_footer ? 24 : 48);
+	const double w = f.w, bottom = with_footer ? f.h - kFooterH : f.h;
+	const double block = p.left && p.right ? (next_lenses ? 256 : 212) : 324; // what each draws below its top
+	const double top = std::max(kTopbarH + 24, kTopbarH + (bottom - kTopbarH - block) / 2);
 	if (p.left && p.right) {
 		const double s = 104;
 		chip(c, kCheck, (w - s) / 2, top + 24, s, kGoodBg, kGoodText, true);

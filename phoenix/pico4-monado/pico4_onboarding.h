@@ -6,8 +6,10 @@
  */
 #pragma once
 
-#define PICO4_TOUR_W 1000
-#define PICO4_TOUR_H 600
+// A quarter larger than the type needs, at a quarter more metres: room for longer languages.
+#define PICO4_TOUR_W 1250
+#define PICO4_TOUR_H 750
+#define PICO4_TOUR_M 1.5f
 
 // The pages' texts, in every language, are in pico4-onboarding.strings; what to press to pair one
 // controller is PICO OS's instruction (its station service listens meanwhile).

@@ -127,6 +127,12 @@ main(void)
 	EXPECT(pico4_list_scroll(0, 1, 4, 31) == 1 && pico4_list_scroll(0, -1, 4, 31) == 0 && pico4_list_scroll(27, 1, 4, 31) == 27);
 	EXPECT(pico4_list_scroll(0, 1, 4, 3) == 0); // fewer rows than the window
 	EXPECT(pico4_list_reveal(0, 10, 4, 31) == 7 && pico4_list_reveal(8, 3, 4, 31) == 3 && pico4_list_reveal(2, 4, 4, 31) == 2);
+	// Smooth scrolling's deltas add up to whole steps; turning back starts afresh.
+	float acc = 0;
+	EXPECT(pico4_scroll_steps(&acc, 0.4f) == 0 && pico4_scroll_steps(&acc, 0.4f) == 0 && pico4_scroll_steps(&acc, 0.4f) == 1);
+	EXPECT(acc > 0.19f && acc < 0.21f);
+	EXPECT(pico4_scroll_steps(&acc, 2.5f) == 2);
+	EXPECT(pico4_scroll_steps(&acc, -0.6f) == 0 && pico4_scroll_steps(&acc, -0.6f) == -1);
 
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);

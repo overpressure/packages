@@ -214,7 +214,7 @@ constexpr long long kStepHold = 10;
 //! Seconds between frames of what moves.
 constexpr double kAnimation = 1.0 / 15;
 //! The About list's rows shown at once.
-constexpr int kAboutRows = 4;
+constexpr int kAboutRows = 6;
 
 std::string
 presets_path()
@@ -536,10 +536,11 @@ draw_lenses(cairo_t *c, const Frame &f, State &s, const Texts &t)
 	}
 	pico4_hits_add(f.hits, kLensSlider, l.slider_x0 - 20, ry, sw + 40, kButtonH);
 	// The presets, for people taking turns.
-	const double py = gy + gh + 24, ph = f.h - 20 - py;
+	// Tiles of their own height: the page's room below stays free (a longer text has it).
+	const double tile_h = 132, py = gy + gh + 24, ph = 58 + tile_h + 22;
 	group(c, kColX, py, kColW, ph);
 	group_label(c, t.our("lens_people"), kColX + pad, py + 22, inner_w);
-	const double tgap = 16, tw = (kColW - 2 * 24 - 3 * tgap) / 4, tile_y = py + 58, tile_h = ph - 58 - 22;
+	const double tgap = 16, tw = (kColW - 2 * 24 - 3 * tgap) / 4, tile_y = py + 58, text_y = tile_y + 14;
 	for (int i = 0; i < PICO4_PANEL_PRESETS; i++) {
 		const double tx = kColX + 24 + i * (tw + tgap);
 		const int id = kPreset0 + i;
@@ -552,17 +553,17 @@ draw_lenses(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		char number[8];
 		snprintf(number, sizeof(number), "%d", i + 1);
 		set(c, kMuted);
-		pico4_text::draw(c, fill(t.our("lens_preset"), number), tx + 8, tile_y + 10, tw - 16, 20, false, pico4_text::kCenter);
+		pico4_text::draw(c, fill(t.our("lens_preset"), number), tx + 8, text_y + 10, tw - 16, 20, false, pico4_text::kCenter);
 		if (l.pressed_preset == i && l.stored) {
 			set(c, kGoodText);
-			pico4_text::draw(c, t.our("lens_stored"), tx + 8, tile_y + 40, tw - 16, 26, true, pico4_text::kCenter);
+			pico4_text::draw(c, t.our("lens_stored"), tx + 8, text_y + 40, tw - 16, 26, true, pico4_text::kCenter);
 		} else if (l.presets[i] > 0) {
 			snprintf(number, sizeof(number), "%.1f", l.presets[i]);
 			set(c, kText);
-			pico4_text::draw(c, number, tx + 8, tile_y + 38, tw - 16, 30, true, pico4_text::kCenter);
+			pico4_text::draw(c, number, tx + 8, text_y + 38, tw - 16, 30, true, pico4_text::kCenter);
 		} else {
 			set(c, kMuted);
-			pico4_text::draw(c, t.our("lens_hold"), tx + 8, tile_y + 44, tw - 16, 20, false, pico4_text::kCenter);
+			pico4_text::draw(c, t.our("lens_hold"), tx + 8, text_y + 44, tw - 16, 20, false, pico4_text::kCenter);
 		}
 		pico4_hits_add(f.hits, id, tx, tile_y, tw, tile_h);
 	}
@@ -1017,12 +1018,13 @@ main(int argc, char **argv)
 	}
 	const vr::HmdVector2_t tab_scale = {{(float)PICO4_SETTINGS_W, (float)PICO4_SETTINGS_H}};
 	const vr::HmdVector2_t front_scale = {{(float)PICO4_FRONT_W, (float)PICO4_FRONT_H}};
-	overlay->SetOverlayWidthInMeters(tab, 2.2f);
+	overlay->SetOverlayWidthInMeters(tab, PICO4_SETTINGS_M);
 	overlay->SetOverlayInputMethod(tab, vr::VROverlayInputMethod_Mouse);
 	overlay->SetOverlayMouseScale(tab, &tab_scale);
-	// The thumbstick: up and down scroll a list, left and right move the lenses.
-	overlay->SetOverlayFlag(tab, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
-	overlay->SetOverlayWidthInMeters(front, 0.96f);
+	// The thumbstick: up and down scroll a list, left and right move the lenses. Smooth scrolling, as
+	// gamescope's windows take it: SteamVR's discrete events never reached these panels.
+	overlay->SetOverlayFlag(tab, vr::VROverlayFlags_SendVRSmoothScrollEvents, true);
+	overlay->SetOverlayWidthInMeters(front, PICO4_FRONT_M);
 	overlay->SetOverlayInputMethod(front, vr::VROverlayInputMethod_Mouse);
 	overlay->SetOverlayMouseScale(front, &front_scale);
 	// The laser reaches the panel outside the dashboard too, and it is drawn over Steam's window.
@@ -1066,6 +1068,10 @@ main(int argc, char **argv)
 	const double started = now_s();
 	double next_read = 0, next_status = 0, next_registry = 0, both_since = 0;
 	bool tab_dirty = true, front_dirty = false, drawn = false, running = true;
+	bool status_fresh = false; //!< a status answered since the last pairing: the rescue waits for it
+	size_t pair_told = 0;      //!< the pairing's answers taken so far
+	float scroll_x = 0, scroll_y = 0; //!< the thumbstick's scrolling, short of a step
+	bool scroll_seen = false;
 
 	auto start_pairing = [&](int hand, bool hands_free) {
 		char text[32];
@@ -1075,6 +1081,8 @@ main(int argc, char **argv)
 			k.pairing = hand;
 			k.pairing_at = now_s();
 			k.message = nullptr;
+			pair_told = 0;
+			status_fresh = false;
 		} else {
 			k.message = "controller_radio";
 		}
@@ -1161,6 +1169,7 @@ main(int argc, char **argv)
 			}
 			case vr::VREvent_FocusLeave:
 				s.hover = PICO4_HIT_NONE;
+				scroll_x = scroll_y = 0;
 				tab_dirty = true;
 				break;
 			case vr::VREvent_MouseButtonDown:
@@ -1195,13 +1204,22 @@ main(int argc, char **argv)
 				tab_dirty = true;
 				break;
 			}
-			case vr::VREvent_ScrollDiscrete: {
+			case vr::VREvent_ScrollSmooth: {
+				// Up and down scroll the About list, left and right move the lenses (positive: up, left).
 				const float dx = e.data.scroll.xdelta, dy = e.data.scroll.ydelta;
-				if (s.page == PICO4_SETTINGS_ABOUT && fabsf(dy) >= fabsf(dx) && dy != 0) {
-					s.about.first = pico4_list_scroll(s.about.first, dy > 0 ? -1 : 1, kAboutRows, 8);
+				if (!scroll_seen) {
+					scroll_seen = true;
+					printf("overpressure-settings: the thumbstick scrolls (%.2f, %.2f)\n", dx, dy);
+					fflush(stdout);
+				}
+				const bool across = fabsf(dx) > fabsf(dy);
+				const int down = across ? 0 : -pico4_scroll_steps(&scroll_y, dy);
+				const int wider = across ? -pico4_scroll_steps(&scroll_x, dx) : 0;
+				if (s.page == PICO4_SETTINGS_ABOUT && down != 0) {
+					s.about.first = pico4_list_scroll(s.about.first, down, kAboutRows, 8);
 					tab_dirty = true;
-				} else if (s.page == PICO4_SETTINGS_LENSES && dx != 0 && shown_mm(l) > 0) {
-					request_move(l, shown_mm(l), shown_mm(l) + (dx > 0 ? 1 : -1) * PICO4_PANEL_STEP_MM);
+				} else if (s.page == PICO4_SETTINGS_LENSES && wider != 0 && shown_mm(l) > 0) {
+					request_move(l, shown_mm(l), shown_mm(l) + wider * PICO4_PANEL_STEP_MM);
 					tab_dirty = true;
 				}
 				break;
@@ -1305,10 +1323,21 @@ main(int argc, char **argv)
 				k.known = true;
 				k.left = left;
 				k.right = right;
+				status_fresh = true;
 			}
 			status.answers.clear();
 		}
-		if (pair.poll() && pair.done) {
+		if (pair.poll()) {
+			// The other hand reconnecting by itself while this one is listened for.
+			for (; pair_told < pair.answers.size(); pair_told++) {
+				const int other = pico4_pairing_connected(pair.answers[pair_told].c_str());
+				if (other != 0) {
+					(other == 1 ? k.left : k.right) = true;
+					tab_dirty = front_dirty = true;
+				}
+			}
+		}
+		if (pair.done && k.pairing != 0) {
 			const int result = pair.answers.empty() ? -1 : pico4_pairing_answer(pair.answers.back().c_str());
 			if (result == 1) {
 				// Connected now, before the next status: hands-free pairing must not take the other hand.
@@ -1321,7 +1350,7 @@ main(int argc, char **argv)
 			tab_dirty = front_dirty = true;
 		}
 		// Hands-free pairing: nothing can point at a panel while no controller is there.
-		if (pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - started, PICO4_PAIRING_WAIT_S)) {
+		if (status_fresh && pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - started, PICO4_PAIRING_WAIT_S)) {
 			show_front(true);
 			k.last_hands_free = pico4_pairing_hands_free(false, false, k.last_hands_free);
 			start_pairing(k.last_hands_free, true);

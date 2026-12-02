@@ -70,6 +70,19 @@ pico4_pairing_answer(const char *answer)
 }
 
 /*!
+ * The other hand's controller connecting while a pairing listens ("connected right SERIAL"): 1
+ * left, 2 right, 0 for any other answer.
+ */
+static inline int
+pico4_pairing_connected(const char *answer)
+{
+	if (strncmp(answer, "connected left", 14) == 0 && (answer[14] == ' ' || answer[14] == '\0')) {
+		return 1;
+	}
+	return strncmp(answer, "connected right", 15) == 0 && (answer[15] == ' ' || answer[15] == '\0') ? 2 : 0;
+}
+
+/*!
  * The driver's status answer ("left connected SERIAL\nright disconnected"): each controller's
  * state; false for anything else.
  */

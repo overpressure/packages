@@ -334,7 +334,9 @@ pico4_station_pairing(struct pico4_station *st, enum pico4_station_pairing op, e
  *
  * - `pair left|right [SECONDS]`: enter pairing for 1-600 s (60 unless given); answers
  *   `pairing HAND`, then, once pairing has stopped, `paired HAND SERIAL` or `timeout HAND`. A
- *   client that hangs up meanwhile stops the pairing.
+ *   client that hangs up meanwhile stops the pairing. The other hand's controller connecting
+ *   meanwhile (it reconnects by itself) answers `connected HAND SERIAL`, and the pairing goes on:
+ *   a client that waits for the pairing would not learn of it otherwise.
  * - `unpair left|right`: answers `unpaired HAND`.
  * - `status`: answers `left connected SERIAL` or `left disconnected`, a newline, the same for right.
  *
