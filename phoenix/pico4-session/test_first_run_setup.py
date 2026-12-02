@@ -132,11 +132,11 @@ class LanguageTests(unittest.TestCase):
 class WaitTests(unittest.TestCase):
     SCRIPT = HERE / "wait-first-run"
 
-    def run_script(self, home: str, *args: str) -> int:
+    def run_script(self, home: str, *args: str, path: str = "/usr/bin:/bin") -> int:
         assert BASH is not None  # the tests are skipped without bash
         return subprocess.run(  # noqa: S603  # bash from PATH runs the script under test
             [BASH, str(self.SCRIPT), *args],  # bash from PATH
-            env={"HOME": home, "PATH": "/usr/bin:/bin"},
+            env={"HOME": home, "PATH": path},
             capture_output=True,
             timeout=10,
             check=False,
@@ -169,6 +169,33 @@ class WaitTests(unittest.TestCase):
             registry.write_text(REGISTRY.replace('"AutoLoginUser"\t\t""', '"CompletedOOBE"\t\t"1"'), encoding="utf-8")
             self.assertEqual(self.run_script(home, "--pending"), 1)
             self.assertEqual(self.run_script(home, "--other"), 2)
+
+    def test_steamvr_starts_without_the_clients_library_while_the_setup_waits(self):
+        with tempfile.TemporaryDirectory() as home:
+            link = Path(home) / ".steam/sdkarm64"
+            link.parent.mkdir()
+            try:
+                link.symlink_to(Path(home) / "Steam/linuxarm64")
+            except OSError:
+                self.skipTest("this host makes no symbolic links")
+            # The client runs (the setup's panel failed): its link stays.
+            fake = Path(home) / "bin/systemctl"
+            fake.parent.mkdir()
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            self.assertEqual(self.run_script(home, "--before-steamvr", path=f"{fake.parent}:/usr/bin:/bin"), 0)
+            self.assertTrue(link.is_symlink())
+            # The setup waits and the client with it: the link goes.
+            fake.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+            self.assertEqual(self.run_script(home, "--before-steamvr", path=f"{fake.parent}:/usr/bin:/bin"), 0)
+            self.assertFalse(link.is_symlink())
+            # The setup is over: nothing to do.
+            link.symlink_to(Path(home) / "Steam/linuxarm64")
+            mark = Path(home) / ".local/share/pico4/setup-done"
+            mark.parent.mkdir(parents=True)
+            mark.write_text("1\n", encoding="utf-8")
+            self.assertEqual(self.run_script(home, "--before-steamvr"), 0)
+            self.assertTrue(link.is_symlink())
 
 
 @unittest.skipIf(NO_BASH, "runs bash scripts: needs bash on PATH (Git's on Windows, not WSL's)")

@@ -5,9 +5,18 @@
 # (the client's CompletedOOBE), or when the setup's panel failed for good, so that a broken
 # panel never keeps the client from starting.
 #
-#   wait-first-run             wait (steam.service's ExecStartPre)
-#   wait-first-run --pending   exit 0 if the setup still holds the client back, 1 if not
-#                              (the checks, as root with HOME set to the user's home)
+#   wait-first-run                  wait (steam.service's ExecStartPre)
+#   wait-first-run --pending        exit 0 if the setup still holds the client back, 1 if not
+#                                   (the checks, as root with HOME set to the user's home)
+#   wait-first-run --before-steamvr while the setup holds the client back, remove the client's
+#                                   link to its API library (steamvr.service's ExecStartPre)
+#
+# Without the client, SteamVR's server tries Steam's API every half second, and each try loads
+# the client's library, which takes a thread key that is never given back: after about nine
+# minutes all 1024 are gone, and the next program that connects to the server crashes it (the
+# setup's last step, the client itself). The API finds the library only through
+# ~/.steam/sdkarm64, which the client's RUNSTEAM.sh makes at each start; until then the tries
+# fail before loading anything, as on a new installation, where the client has never started.
 set -euo pipefail
 mark=${HOME}/.local/share/pico4/setup-done
 registry=${HOME}/.steam/registry.vdf
@@ -19,6 +28,15 @@ case ${1:-} in
 --pending)
 	pending
 	exit
+	;;
+--before-steamvr)
+	# A client that runs already (the setup's panel failed) keeps its link.
+	if pending && ! systemctl --user is-active --quiet steam.service 2>/dev/null &&
+		[[ -L ${HOME}/.steam/sdkarm64 ]]; then
+		rm -f "${HOME}/.steam/sdkarm64"
+		echo "wait-first-run: Steam's API stays off until the client starts after the setup"
+	fi
+	exit 0
 	;;
 "") ;;
 *)
