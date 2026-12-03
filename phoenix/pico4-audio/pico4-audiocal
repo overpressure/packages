@@ -4,11 +4,17 @@
 
 PICO OS's audio HAL reads the calibration database (vendor acdbdata, from the user's
 stock firmware at build time) and hands the blocks for each sound device to its kernel. This tool
-reads the same blocks for the two paths the system uses: the speakers (deep-buffer playback,
-acdb device 15) and the handset microphone (record, acdb device 4).
+reads the same blocks for the two paths the system uses: the speakers (deep-buffer playback) and
+the handset microphone (record, acdb device 4).
 
-  pico4-audiocal show [--acdb DIR]   the topologies and blocks, as JSON
-  pico4-audiocal export [--acdb DIR] [FILE]   the file the driver loads (pico4-adsp.service, at boot)
+The speakers play as on PICO OS with its "Sound Optimization" on, its default: through the HAL's SAMI
+sound device, whose topology runs PICO's SAMI effect chain on the DSP (sami_audio_config.json, from the
+stock files). Its ACDB device follows the unit's audio type in persist, as the HAL picks it. --plain gives
+the plain speaker device (15), PICO OS's path with the setting off.
+
+  pico4-audiocal show [--acdb DIR] [--audiotype FILE] [--plain]   the topologies and blocks, as JSON
+  pico4-audiocal export [--acdb DIR] [--audiotype FILE] [--plain] [FILE]   the file the driver loads
+                                                                  (pico4-adsp.service, at boot)
 """
 
 from __future__ import annotations
@@ -21,6 +27,11 @@ from pathlib import Path
 from typing import Any
 
 ACDB_DIR = "/usr/lib/pico4-audio/acdb"
+#: The unit's audio type, which PICO OS copies into ro.pxr.config.audiotype (pvr.prop.default.sh).
+AUDIOTYPE = "/mnt/vendor/persist/picoconfig/audiotype"
+#: The HAL's SAMI sound device per audio type; its default "S0", and anything but S1 and S2, keep 10002.
+SAMI_DEVICES = {"S1": 10002, "S2": 10003}
+SAMI_DEFAULT = 10002
 
 # ACDB property and table identifiers PICO OS's ACDB library looks up.
 PROP_ADM_TOPOLOGY = 0x113AD  # device: {app type, topology} pairs
@@ -164,8 +175,17 @@ def pair_value(data: bytes | None, key: int) -> int | None:
     return None
 
 
-def lookup(acdb_dir: str) -> dict:
-    """Return everything the two paths need from the database."""
+def sami_device(audiotype: str | Path = AUDIOTYPE) -> int:
+    """Return the speakers' SAMI device for the unit's audio type, as PICO OS's HAL picks it."""
+    try:
+        kind = Path(audiotype).read_text(encoding="ascii", errors="replace").strip()
+    except FileNotFoundError:
+        kind = ""
+    return SAMI_DEVICES.get(kind, SAMI_DEFAULT)
+
+
+def lookup(acdb_dir: str, speaker: int | None = None) -> dict:
+    """Return everything the two paths need from the database; @p speaker replaces the speakers' device."""
     files = [AcdbFile(p) for p in sorted(Path(acdb_dir).glob("*.acdb"))]
     shared = [f for f in files if f.kind == "GCDB"]
     if not shared:
@@ -180,7 +200,8 @@ def lookup(acdb_dir: str) -> dict:
         msg = "no custom topologies in the global file"
         raise ValueError(msg)
     result: dict[str, Any] = {"custom_topologies": custom, "paths": []}
-    for p in PATHS:
+    for path in PATHS:
+        p = {**path, "acdb_id": speaker} if path["name"] == "speaker" and speaker is not None else path
         owner = next((f for f in files if f.kind == "AVDB" and p["acdb_id"] in f.devices()), None)
         if owner is None:
             msg = f"acdb device {p['acdb_id']} ({p['name']}) is in no file"
@@ -246,9 +267,14 @@ def mainline_file(cal: dict) -> bytes:
     return out
 
 
+def speaker_device(args: argparse.Namespace) -> int | None:
+    """Return the speakers' device: the SAMI device, or None for the plain one with --plain."""
+    return None if args.plain else sami_device(args.audiotype)
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     """Write the kernel's file."""
-    data = mainline_file(lookup(args.acdb))
+    data = mainline_file(lookup(args.acdb, speaker_device(args)))
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(data)
@@ -262,11 +288,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("show", "export"):
         p = sub.add_parser(name)
         p.add_argument("--acdb", default=ACDB_DIR, help="directory of the .acdb files")
+        p.add_argument("--audiotype", default=AUDIOTYPE, help="the unit's audio type (persist)")
+        p.add_argument("--plain", action="store_true", help="the plain speaker device, without PICO's processing")
         if name == "export":
             p.add_argument("output", nargs="?", default=MAINLINE_FILE, help="the kernel's file")
     args = parser.parse_args(argv)
     if args.command == "show":
-        print(json.dumps(describe(lookup(args.acdb)), indent=2))
+        print(json.dumps(describe(lookup(args.acdb, speaker_device(args))), indent=2))
         return 0
     return cmd_export(args)
 

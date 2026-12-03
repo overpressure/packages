@@ -74,20 +74,29 @@ def write_fake_acdb(directory: Path) -> None:
 
     pool = Pool()
     rows = []
-    for dev, app, topo, afe in ((15, 0x11130, 0x11000003, 0x112FC), (4, 0x11132, 0x10010315, 0x112FB)):
+    devices = (
+        (15, 0x11130, 0x11000003, 0x112FC),
+        (10003, 0x11130, 0x20000001, 0x112FC),
+        (4, 0x11132, 0x10010315, 0x112FB),
+    )
+    for dev, app, topo, afe in devices:
         rows.append([dev, 0x113AD, pool.add(u32(0x99999, 1, app, topo))])
         rows.append([dev, 0x13150, pool.add(u32(afe))])
     # Audproc of the speaker: two parameters, one of 3 bytes (padded to 4); of the mic: one.
-    p1, p2, p3 = pool.add(b"\x01\x02\x03"), pool.add(u32(7, 8)), pool.add(u32(9))
+    # Of the SAMI device: its enable parameter, and no volume table.
+    p1, p2, p3, p4 = pool.add(b"\x01\x02\x03"), pool.add(u32(7, 8)), pool.add(u32(9)), pool.add(u32(1))
     vol = pool.add(u32(5))
     ids = u32(2, 0x10C2A, 1, 0x10C2B, 0x10C35, 0, 0x10C36) + u32(1, 0x10719, 0, 0x10911)
-    offsets = u32(2, p1, p2) + u32(1, p3)
+    ids += u32(1, 0x11111800, 0, 0x11111801)
+    offsets = u32(2, p1, p2) + u32(1, p3) + u32(1, p4)
     (directory / "Device_cal.acdb").write_bytes(
         database(
             "AVDB",
             {
                 "DPROPLUT": table(rows),
-                "AGIILUT0": table([[15, 48000, 0x11130, 0, 0], [4, 48000, 0x11132, 28, 12]]),
+                "AGIILUT0": table(
+                    [[15, 48000, 0x11130, 0, 0], [4, 48000, 0x11132, 28, 12], [10003, 48000, 0x11130, 44, 20]]
+                ),
                 "AGIICDFT": ids,
                 "AGIICDOT": offsets,
                 "AVIILUT0": table([[15, 0x11130, 0, 0, 0]]),
@@ -159,6 +168,35 @@ class AudioCalLookupTests(unittest.TestCase):
         (self.dir / "Device_cal.acdb").unlink()
         with self.assertRaises(ValueError):
             audiocal.lookup(str(self.dir))
+
+    def test_sami_device(self):
+        # PICO OS's speakers with "Sound Optimization" on: the SAMI device's topology and enable parameter.
+        speaker, _mic = audiocal.lookup(str(self.dir), 10003)["paths"]
+        self.assertEqual(
+            (speaker["acdb_id"], speaker["adm_topology"], speaker["afe_topology"]), (10003, 0x20000001, 0x112FC)
+        )
+        self.assertEqual(speaker["audproc"], struct.pack("<IHHII", 0x11111800, 0, 0, 0x11111801, 4) + u32(1))
+        self.assertIsNone(speaker["audvol"])
+
+    def test_sami_device_follows_the_audio_type(self):
+        # The HAL: S1 10002, S2 10003, its default S0 and anything else 10002.
+        cases = {"S2": 10003, "S2\n": 10003, "S1": 10002, "S0": 10002, "": 10002, "X9": 10002}
+        path = self.dir / "audiotype"
+        for text, device in cases.items():
+            path.write_bytes(text.encode())
+            self.assertEqual(audiocal.sami_device(path), device, text)
+        self.assertEqual(audiocal.sami_device(self.dir / "missing"), 10002)
+
+    def test_export_plays_the_sami_device_unless_plain(self):
+        (self.dir / "audiotype").write_bytes(b"S2")
+        out = self.dir / "cal.bin"
+        topologies = {}
+        for flag in ([], ["--plain"]):
+            argv = ["export", "--acdb", str(self.dir), "--audiotype", str(self.dir / "audiotype"), *flag, str(out)]
+            self.assertEqual(audiocal.main(argv), 0)
+            # The header (16 bytes), the 16 bytes of topologies, then the speaker's port and path.
+            topologies[bool(flag)] = struct.unpack_from("<I", out.read_bytes(), 16 + 16 + 4)[0]
+        self.assertEqual(topologies, {False: 0x20000001, True: 0x11000003})
 
     def test_paths_match_pico_os(self):
         # audio_platform_info.xml and audio_io_policy.conf: speaker 15/deep buffer, handset mic 4/record.
