@@ -20,6 +20,12 @@
 
 namespace pico4_text {
 
+enum Align
+{
+	kStart,  //!< left, or right in a right-to-left language
+	kCenter,
+};
+
 //! The fonts in order: the image's, then the Steam client's for every other script.
 constexpr const char *kFamilies = "Adwaita Sans, Go Noto Kurrent-Regular, Go Noto Kurrent, Noto Sans, sans-serif";
 
@@ -45,6 +51,51 @@ add_steam_fonts(const std::string &steam)
 		pango_cairo_font_map_set_default(nullptr);
 	}
 	return added;
+}
+
+/*!
+ * Whether @p c draws a mirrored page, a right-to-left language's: its x axis turned around, so that
+ * the pages lay out once, left to right, and read from the right in Arabic.
+ */
+inline bool
+mirrored(cairo_t *c)
+{
+	cairo_matrix_t m;
+	cairo_get_matrix(c, &m);
+	return m.xx < 0;
+}
+
+/*!
+ * On a mirrored page, turn the x axis back around inside the box from @p x, @p width wide: what is
+ * read or shows a real thing (a text, a picture) keeps its own orientation in the mirrored place.
+ */
+inline void
+unmirror(cairo_t *c, double x, double width)
+{
+	if (mirrored(c)) {
+		cairo_translate(c, 2 * x + width, 0);
+		cairo_scale(c, -1, 1);
+	}
+}
+
+/*!
+ * Lay @p layout (its text set) out from its start: on a mirrored page every line starts on the right, each
+ * paragraph in its own direction ("7.2.0-phoenix" keeps its order); elsewhere each paragraph in its own
+ * direction (@p natural, a right-to-left one from the right) or all from the left.
+ */
+inline void
+start_side(PangoLayout *layout, bool rtl_page, bool natural, Align align)
+{
+	pango_layout_set_auto_dir(layout, rtl_page || natural ? TRUE : FALSE);
+	if (align == kCenter) {
+		pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+	} else if (rtl_page) {
+		// Pango swaps left and right for a paragraph running against the layout's (left to right) base.
+		const bool rtl_text = pango_layout_get_direction(layout, 0) == PANGO_DIRECTION_RTL;
+		pango_layout_set_alignment(layout, rtl_text ? PANGO_ALIGN_LEFT : PANGO_ALIGN_RIGHT);
+	} else {
+		pango_layout_set_alignment(layout, PANGO_ALIGN_LEFT);
+	}
 }
 
 /*!
@@ -118,12 +169,6 @@ overlaps(const char *page)
 	return n;
 }
 
-enum Align
-{
-	kStart,  //!< left, or right in a right-to-left language
-	kCenter,
-};
-
 /*!
  * @p text at @p size px, wrapped to @p width, its first line's top at @p y; returns the height.
  * @p measure only measures.
@@ -132,6 +177,9 @@ inline double
 draw(cairo_t *c, const std::string &text, double x, double y, double width, double size, bool bold,
      Align align = kStart, bool measure = false)
 {
+	const bool rtl_page = mirrored(c);
+	cairo_save(c);
+	unmirror(c, x, width);
 	PangoLayout *layout = pango_cairo_create_layout(c);
 	PangoFontDescription *font = pango_font_description_from_string(kFamilies);
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
@@ -139,9 +187,8 @@ draw(cairo_t *c, const std::string &text, double x, double y, double width, doub
 	pango_layout_set_font_description(layout, font);
 	pango_layout_set_width(layout, (int)(width * PANGO_SCALE));
 	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
-	pango_layout_set_alignment(layout, align == kCenter ? PANGO_ALIGN_CENTER : PANGO_ALIGN_LEFT);
-	pango_layout_set_auto_dir(layout, TRUE);
 	pango_layout_set_text(layout, text.c_str(), -1);
+	start_side(layout, rtl_page, true, align);
 	int w, h;
 	pango_layout_get_pixel_size(layout, &w, &h);
 	if (!measure) {
@@ -151,16 +198,20 @@ draw(cairo_t *c, const std::string &text, double x, double y, double width, doub
 	}
 	pango_font_description_free(font);
 	g_object_unref(layout);
+	cairo_restore(c);
 	return h;
 }
 
 /*!
- * One line of @p text, cut with an ellipsis to @p width; with @p natural it starts on the right in a
- * right-to-left language, else always on the left (rows of mixed scripts).
+ * One line of @p text, cut with an ellipsis to @p width; with @p natural a right-to-left text starts on
+ * the right, else on the left (rows of mixed scripts); on a mirrored page every line starts on the right.
  */
 inline void
 line(cairo_t *c, const std::string &text, double x, double y, double width, double size, bool bold, bool natural = true)
 {
+	const bool rtl_page = mirrored(c);
+	cairo_save(c);
+	unmirror(c, x, width);
 	PangoLayout *layout = pango_cairo_create_layout(c);
 	PangoFontDescription *font = pango_font_description_from_string(kFamilies);
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
@@ -169,18 +220,20 @@ line(cairo_t *c, const std::string &text, double x, double y, double width, doub
 	pango_layout_set_width(layout, (int)(width * PANGO_SCALE));
 	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
 	pango_layout_set_single_paragraph_mode(layout, TRUE);
-	pango_layout_set_auto_dir(layout, natural ? TRUE : FALSE);
 	pango_layout_set_text(layout, text.c_str(), -1);
+	start_side(layout, rtl_page, natural, kStart);
 	cairo_move_to(c, x, y);
 	pango_cairo_show_layout(c, layout);
 	note(c, layout, x, y, text);
 	pango_font_description_free(font);
 	g_object_unref(layout);
+	cairo_restore(c);
 }
 
 /*!
  * An input field's one line of @p text from the left, its end in view: what is wider than @p width
- * leaves on the left, as a field scrolls while one types. Returns the width drawn, for the caret.
+ * leaves on the left, as a field scrolls while one types. Returns the width drawn, for the caret. A
+ * mirrored page unmirrors the field with its caret (a network's name and password read left to right).
  */
 inline double
 field(cairo_t *c, const std::string &text, double x, double y, double width, double size)

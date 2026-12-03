@@ -790,7 +790,10 @@ draw_about(cairo_t *c, const Frame &f, State &s, const Texts &t)
 			row_line(c, kColX + pad, ry, kColW - 2 * pad);
 		}
 		line_mid(c, row.label, kColX + pad, ry + rh / 2, 320, kBody, false, kText);
-		// The value at the right in a fixed-width face; what it is beside it, muted.
+		// The value at the right in a fixed-width face; what it is beside it, muted. Measured and
+		// drawn the right way round on a mirrored page, where it sits on the left.
+		cairo_save(c);
+		pico4_text::unmirror(c, 0, 0);
 		PangoLayout *layout = pango_cairo_create_layout(c);
 		PangoFontDescription *font = pango_font_description_from_string("Adwaita Mono, DejaVu Sans Mono, monospace");
 		pango_font_description_set_absolute_size(font, 23 * PANGO_SCALE);
@@ -799,10 +802,16 @@ draw_about(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		pango_layout_set_text(layout, row.value.c_str(), -1);
 		int vw, vh;
 		pango_layout_get_pixel_size(layout, &vw, &vh);
+		cairo_restore(c);
 		const double vx = kColX + kColW - pad - 16 - vw;
 		set(c, kText);
+		cairo_save(c);
+		pico4_text::unmirror(c, vx, vw);
+		pango_cairo_update_layout(c, layout);
 		cairo_move_to(c, vx, ry + (rh - vh) / 2);
 		pango_cairo_show_layout(c, layout);
+		pico4_text::note(c, layout, vx, ry + (rh - vh) / 2, row.value);
+		cairo_restore(c);
 		pango_font_description_free(font);
 		g_object_unref(layout);
 		if (!row.note.empty()) {
@@ -823,7 +832,7 @@ draw_tab(cairo_surface_t *surface, State &s, const Texts &t, double now)
 	cairo_t *c = cairo_create(surface);
 	pico4_hits_clear(&s.hits);
 	Frame f{PICO4_SETTINGS_W, PICO4_SETTINGS_H, &s.hits, s.hover, s.pressed, now};
-	background(c, f);
+	background(c, f, t.rtl());
 	switch (s.page) {
 	case PICO4_SETTINGS_LENSES: draw_lenses(c, f, s, t); break;
 	case PICO4_SETTINGS_CONTROLLERS: draw_controllers(c, f, s, t); break;
@@ -842,7 +851,7 @@ draw_front(cairo_surface_t *surface, State &s, const Texts &t, double now)
 	cairo_t *c = cairo_create(surface);
 	pico4_hits_clear(&s.front_hits);
 	Frame f{PICO4_FRONT_W, PICO4_FRONT_H, &s.front_hits, s.front_hover, s.front_pressed, now};
-	background(c, f);
+	background(c, f, t.rtl());
 	pico4_pair_ui::Pairing p;
 	p.known = s.ctl.known;
 	p.left = s.ctl.left;
@@ -1153,7 +1162,8 @@ main(int argc, char **argv)
 		const double now = now_s();
 		vr::VREvent_t e;
 		while (overlay->PollNextOverlayEvent(tab, &e, sizeof(e))) {
-			const double x = e.data.mouse.x, y = PICO4_SETTINGS_H - e.data.mouse.y; // SteamVR's y points up
+			const double x = mirror_x(e.data.mouse.x, PICO4_SETTINGS_W, texts.rtl());
+			const double y = PICO4_SETTINGS_H - e.data.mouse.y; // SteamVR's y points up
 			switch (e.eventType) {
 			case vr::VREvent_MouseMove: {
 				const int at = pico4_hits_at(&s.hits, x, y);
@@ -1217,7 +1227,8 @@ main(int argc, char **argv)
 				}
 				const bool across = fabsf(dx) > fabsf(dy);
 				const int down = across ? 0 : -pico4_scroll_steps(&scroll_y, dy);
-				const int wider = across ? -pico4_scroll_steps(&scroll_x, dx) : 0;
+				// The knob follows the stick, on a mirrored page (its distance growing to the left) too.
+				const int wider = across ? (texts.rtl() ? 1 : -1) * pico4_scroll_steps(&scroll_x, dx) : 0;
 				if (s.page == PICO4_SETTINGS_ABOUT && down != 0) {
 					s.about.first = pico4_list_scroll(s.about.first, down, kAboutRows, 8);
 					tab_dirty = true;
@@ -1231,7 +1242,8 @@ main(int argc, char **argv)
 			}
 		}
 		while (overlay->PollNextOverlayEvent(front, &e, sizeof(e))) {
-			const double x = e.data.mouse.x, y = PICO4_FRONT_H - e.data.mouse.y;
+			const double x = mirror_x(e.data.mouse.x, PICO4_FRONT_W, texts.rtl());
+			const double y = PICO4_FRONT_H - e.data.mouse.y;
 			if (e.eventType == vr::VREvent_MouseMove) {
 				const int at = pico4_hits_at(&s.front_hits, x, y);
 				front_dirty = front_dirty || at != s.front_hover;

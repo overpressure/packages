@@ -107,6 +107,9 @@ struct Texts
 		pico4_text::add_steam_fonts(steam);
 	}
 
+	//! Whether the language runs right to left, its pages mirrored (Steam's only one is Arabic).
+	bool rtl() const { return language == "arabic"; }
+
 	std::string our(const char *key) const
 	{
 		char out[1024];

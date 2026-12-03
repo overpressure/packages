@@ -260,12 +260,18 @@ path(cairo_t *c, const char *d)
 	}
 }
 
-//! Icon @p i, @p size px square, its top left at (@p x, @p y), in @p colour.
+/*!
+ * Icon @p i, @p size px square, its top left at (@p x, @p y), in @p colour. A mirrored page turns only
+ * the arrows that point a way (back, on); the others show things and keep their side.
+ */
 inline void
 icon(cairo_t *c, Icon i, double x, double y, double size, Rgb colour)
 {
 	cairo_save(c);
 	cairo_new_path(c);
+	if (i != kRight && i != kLeft) {
+		pico4_text::unmirror(c, x, size);
+	}
 	cairo_translate(c, x, y);
 	cairo_scale(c, size / 24.0, size / 24.0);
 	path(c, icon_path(i));
@@ -284,6 +290,8 @@ icon(cairo_t *c, Icon i, double x, double y, double size, Rgb colour)
 inline double
 text_width(cairo_t *c, const std::string &text, double size, bool bold)
 {
+	cairo_save(c);
+	pico4_text::unmirror(c, 0, 0); // measured as drawn, the right way round
 	PangoLayout *layout = pango_cairo_create_layout(c);
 	PangoFontDescription *font = pango_font_description_from_string(pico4_text::kFamilies);
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
@@ -294,6 +302,7 @@ text_width(cairo_t *c, const std::string &text, double size, bool bold)
 	pango_layout_get_pixel_size(layout, &w, &h);
 	pango_font_description_free(font);
 	g_object_unref(layout);
+	cairo_restore(c);
 	return w;
 }
 
@@ -321,10 +330,12 @@ constexpr double kPanelR = 32;
 
 /*!
  * The panel's background, its corners round: outside them the panel is clear (SteamVR blends the
- * texture's alpha), and all that is drawn after stays inside (the clip stays until the end).
+ * texture's alpha), and all that is drawn after stays inside (the clip stays until the end). With
+ * @p rtl (a right-to-left language) all that is drawn after is mirrored: the pages lay out once, and
+ * the laser's x is mirrored as well (mirror_x).
  */
 inline void
-background(cairo_t *c, const Frame &f)
+background(cairo_t *c, const Frame &f, bool rtl = false)
 {
 	cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
 	cairo_paint(c);
@@ -333,6 +344,17 @@ background(cairo_t *c, const Frame &f)
 	cairo_clip(c);
 	set(c, kBg);
 	cairo_paint(c);
+	if (rtl) {
+		cairo_translate(c, f.w, 0);
+		cairo_scale(c, -1, 1);
+	}
+}
+
+//! The laser's @p x on a panel @p w wide, where the page laid out left to right has it.
+inline double
+mirror_x(double x, double w, bool rtl)
+{
+	return rtl ? w - x : x;
 }
 
 /*!
@@ -491,6 +513,9 @@ group_label(cairo_t *c, const std::string &text, double x, double y, double w)
 	upper = u;
 	g_free(u);
 	set(c, kMuted);
+	const bool rtl_page = pico4_text::mirrored(c);
+	cairo_save(c);
+	pico4_text::unmirror(c, x, w);
 	PangoLayout *layout = pango_cairo_create_layout(c);
 	PangoFontDescription *font = pango_font_description_from_string(pico4_text::kFamilies);
 	pango_font_description_set_absolute_size(font, kLabel * PANGO_SCALE);
@@ -502,11 +527,14 @@ group_label(cairo_t *c, const std::string &text, double x, double y, double w)
 	pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(kLabel * 0.06 * PANGO_SCALE)));
 	pango_layout_set_attributes(layout, attrs);
 	pango_layout_set_text(layout, upper.c_str(), -1);
+	pico4_text::start_side(layout, rtl_page, true, pico4_text::kStart);
 	cairo_move_to(c, x, y);
 	pango_cairo_show_layout(c, layout);
+	pico4_text::note(c, layout, x, y, upper);
 	pango_attr_list_unref(attrs);
 	pango_font_description_free(font);
 	g_object_unref(layout);
+	cairo_restore(c);
 	return kLabel * 1.4 + 8;
 }
 
@@ -641,6 +669,7 @@ headset_art(cairo_t *c, double x, double y, double size)
 	cairo_save(c);
 	pico4_overlay::rounded(c, x, y, size, size, size * 0.23);
 	cairo_clip(c);
+	pico4_text::unmirror(c, x, size); // the headset as it is
 	if (art != nullptr) {
 		RsvgRectangle box = {x, y, size, size};
 		rsvg_handle_render_document(art, c, &box, nullptr);

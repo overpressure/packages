@@ -544,12 +544,15 @@ draw_wifi_step(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 		}
 		const double tx = x + 24, tw = w - 48 - (name ? 0 : 56);
 		set(c, kText);
+		cairo_save(c);
+		pico4_text::unmirror(c, tx, tw); // the name or password reads left to right, as typed
 		const double drawn = shown.empty() ? 0 : pico4_text::field(c, shown, tx, fy + 20, tw, 28);
 		if (u.keyboard && std::fmod(f.now, 1.0) < 0.6) {
 			// The caret, blinking while the keyboard is up.
 			cairo_rectangle(c, tx + drawn + 3, fy + 18, 3, fh - 36);
 			cairo_fill(c);
 		}
+		cairo_restore(c);
 		if (!name) {
 			// Show the password: the eye in the field.
 			const bool hover = f.hover == kShowPassword || f.pressed == kShowPassword;
@@ -670,7 +673,7 @@ draw(cairo_surface_t *surface, State &s, const Texts &t, double now = 0)
 	cairo_t *c = cairo_create(surface);
 	pico4_hits_clear(&s.hits);
 	Frame f{PICO4_TOUR_W, PICO4_TOUR_H, &s.hits, s.hover, s.pressed, now};
-	background(c, f);
+	background(c, f, t.rtl());
 	draw_setup(c, f, s, t);
 	cairo_destroy(c);
 	cairo_surface_flush(surface);
@@ -1274,7 +1277,8 @@ main(int argc, char **argv)
 			if (!u.active) {
 				continue;
 			}
-			const double x = e.data.mouse.x, y = PICO4_TOUR_H - e.data.mouse.y; // SteamVR's y points up
+			const double x = mirror_x(e.data.mouse.x, PICO4_TOUR_W, texts.rtl());
+			const double y = PICO4_TOUR_H - e.data.mouse.y; // SteamVR's y points up
 			switch (e.eventType) {
 			case vr::VREvent_MouseMove: {
 				const int at = pico4_hits_at(&s.hits, x, y);
@@ -1321,7 +1325,8 @@ main(int argc, char **argv)
 				}
 				const bool across = fabsf(dx) > fabsf(dy);
 				const int down = across ? 0 : -pico4_scroll_steps(&scroll_y, dy);
-				const int wider = across ? -pico4_scroll_steps(&scroll_x, dx) : 0;
+				// The knob follows the stick, on a mirrored page (its distance growing to the left) too.
+				const int wider = across ? (texts.rtl() ? 1 : -1) * pico4_scroll_steps(&scroll_x, dx) : 0;
 				if (u.page == PICO4_SETUP_IPD && wider != 0) {
 					lens(wider);
 				} else if (down != 0 && list_count(u) > 0) {
