@@ -94,20 +94,20 @@ sha256sums=(SKIP
             '07e474ecbbb1e3a629735c123fe83cb1c9ca7c4dedf34392e1f99e06bdbf37c2'
             'de4add87e8b087f7e1edfaa0212b052b435e94fde9cce0a28e8e410bcfeb6264'
             'bb6561e792bdbcb7ec78eeb8b0a275fc138d930a3cde818ad34f2e56536a893d'
-            '03974180cb098b1b5c5d6fc48324a6e44c1fac26ad21e99cde7ec218e68f341f'
+            '00dd55716c855258ce2e3f6c247b7d80e3128d64a9fc466a5eb74e03dc028d0a'
             '0fe74dbd8f72c6e0763952a3e602771aa4d3c4b9c84871909fb4355d9b3b3756'
             '5cbe37ce8152ace06a53c6f0bec5b9fb6b639d9d2b86c6eb47864594112f87ab'
             '6b0d8e8479f4282bcaaaa46d0090417fa5e1ca72a03600a9b2da95cdf71f28d5'
             '8564f2babbd92aa89f26d448c6c6a9d2e9c7c07ac52c1fc9424f09fe11b226ed'
             '82cb589128b7047e28c19267ab579abe4033e8003b0560841bbf7ea90bd79c8c'
-            '68f3ed1ca637c979193aa095819b5b27ebf80087f262488b1d752daf10248975'
+            'd3f62fedbea156a82c296430fdae6c89139f18de54c5228ab97bd4a0f37a39c0'
             '57b052998c5df61a691e163e4e43191e4f4994e610ea95a01ceb6a774b850be3'
-            'f7419b19ba4a01f570420760a91c74183acc252eded0585dc212c542ba136e0d'
+            '701f01563714bcd689e70a2af608d66fe331b073620513907f6ec0136690c113'
             '80948b181cd55b1194842f7c4b284299ed4cf91c5ee9978fa31d1938e5c97501'
-            '94c45d48bfe6d226b56d10088ae7fc31839f50612db412800c9fb5e566a5797a'
+            '5ba1862d71710d477172eabcad5f9dba055bb3c90c3e218a7187ded2da20cea2'
             '4b58a623d5ebe53c2a30ed6710f25c66da8c96b2c014525fd08b479a8abbcd83'
             'ccb6d333b26d172ac07fc2de3234883afccb2ae5ce0419cf3b067fe971d12372'
-            '4104d15d75e3dff32b8edf5779b9a73cacd85e5a36d6bd1a8c23f928889a3cc6'
+            '7cc922f7215fd73bf1a1d7b209d2796299698ba9fe114343f3c56e97a770b25f'
             '374bd56d373143725b3a6db79f284a40350a1017eb631f63d4e8d3cd41ef20b2'
             '88f2c74f8fb72878f7ba98d5c5007e6c639fe8ef7a078a546c1101e5b48c26ca'
             'cc727edbad724f50656255313d81ebc56dc6c168bbe05f10f8c57cfecd3829a4'
@@ -263,6 +263,14 @@ build() {
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -isystem monado/src/external/openvr_includes \
     $(pkg-config --cflags pangocairo fontconfig librsvg-2.0) -o pico4-onboarding pico4-onboarding.cpp \
     $(pkg-config --libs pangocairo fontconfig librsvg-2.0) -lcairo -lvulkan -ldl -lm
+  # Every page of both in every language of ours: a render fails where two of a page's texts overlap.
+  local lang pages
+  pages=$(mktemp -d)
+  for lang in $(sed -n 's/^\[\([a-z_]*\)\]$/\1/p' pico4-onboarding.strings); do
+    PICO4_ONBOARDING_STRINGS=pico4-onboarding.strings HOME="$pages" ./overpressure-settings --render "$pages" "$lang"
+    PICO4_ONBOARDING_STRINGS=pico4-onboarding.strings HOME="$pages" ./pico4-onboarding --render "$pages" "$lang"
+  done
+  rm -rf "$pages"
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -isystem monado/src/external/openvr_includes \
     -o pico4-steamvr-switch pico4-steamvr-switch.cpp -lcairo -lvulkan -ldl -lm
   ${CXX:-c++} -std=c++17 -O2 -Wall -Wextra -Werror -isystem /usr/include/eigen3 -o pico4-ctrack-replay \

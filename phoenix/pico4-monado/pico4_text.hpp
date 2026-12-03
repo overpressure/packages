@@ -13,7 +13,10 @@
 #include <pango/pangocairo.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <string>
+#include <vector>
 
 namespace pico4_text {
 
@@ -42,6 +45,77 @@ add_steam_fonts(const std::string &steam)
 		pango_cairo_font_map_set_default(nullptr);
 	}
 	return added;
+}
+
+/*!
+ * Where the texts drawn while recording lie, in the surface's pixels: the renders check that no two
+ * overlap, as a long translation would make them.
+ */
+struct Inked
+{
+	double x0, y0, x1, y1;
+	std::string text;
+};
+
+inline bool &
+recording()
+{
+	static bool on = false;
+	return on;
+}
+
+inline std::vector<Inked> &
+inked()
+{
+	static std::vector<Inked> boxes;
+	return boxes;
+}
+
+//! Note where @p layout's ink lies, drawn at (@p x, @p y), inside the clip.
+inline void
+note(cairo_t *c, PangoLayout *layout, double x, double y, const std::string &text)
+{
+	if (!recording()) {
+		return;
+	}
+	PangoRectangle ink;
+	pango_layout_get_pixel_extents(layout, &ink, nullptr);
+	if (ink.width <= 0 || ink.height <= 0) {
+		return;
+	}
+	double cx0, cy0, cx1, cy1;
+	cairo_clip_extents(c, &cx0, &cy0, &cx1, &cy1);
+	double x0 = std::max(x + ink.x, cx0), y0 = std::max(y + ink.y, cy0);
+	double x1 = std::min(x + ink.x + ink.width, cx1), y1 = std::min(y + ink.y + ink.height, cy1);
+	if (x1 <= x0 || y1 <= y0) {
+		return; // all of it outside the clip: not shown
+	}
+	cairo_user_to_device(c, &x0, &y0);
+	cairo_user_to_device(c, &x1, &y1);
+	inked().push_back({std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), text});
+}
+
+/*!
+ * Print the texts recorded since the last call that overlap one another by more than a pixel, on
+ * @p page; returns how many pairs, and starts the next record.
+ */
+inline int
+overlaps(const char *page)
+{
+	int n = 0;
+	const std::vector<Inked> &b = inked();
+	for (size_t i = 0; i < b.size(); i++) {
+		for (size_t j = i + 1; j < b.size(); j++) {
+			const double w = std::min(b[i].x1, b[j].x1) - std::max(b[i].x0, b[j].x0);
+			const double h = std::min(b[i].y1, b[j].y1) - std::max(b[i].y0, b[j].y0);
+			if (w > 1 && h > 1) {
+				fprintf(stderr, "%s: \"%s\" overlaps \"%s\"\n", page, b[i].text.c_str(), b[j].text.c_str());
+				n++;
+			}
+		}
+	}
+	inked().clear();
+	return n;
 }
 
 enum Align
@@ -73,6 +147,7 @@ draw(cairo_t *c, const std::string &text, double x, double y, double width, doub
 	if (!measure) {
 		cairo_move_to(c, x, y);
 		pango_cairo_show_layout(c, layout);
+		note(c, layout, x, y, text);
 	}
 	pango_font_description_free(font);
 	g_object_unref(layout);
@@ -98,6 +173,7 @@ line(cairo_t *c, const std::string &text, double x, double y, double width, doub
 	pango_layout_set_text(layout, text.c_str(), -1);
 	cairo_move_to(c, x, y);
 	pango_cairo_show_layout(c, layout);
+	note(c, layout, x, y, text);
 	pango_font_description_free(font);
 	g_object_unref(layout);
 }
@@ -124,6 +200,7 @@ field(cairo_t *c, const std::string &text, double x, double y, double width, dou
 	cairo_clip(c);
 	cairo_move_to(c, x - shift, y);
 	pango_cairo_show_layout(c, layout);
+	note(c, layout, x - shift, y, text);
 	cairo_restore(c);
 	pango_font_description_free(font);
 	g_object_unref(layout);

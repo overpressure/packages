@@ -35,14 +35,15 @@ struct Pairing
 	std::string message;     //!< a failure, in red where the page's words are
 };
 
-//! The left and right pills on the top bar's right, as the driver reports them.
-inline void
+//! The left and right pills on the top bar's right, as the driver reports them; returns their width.
+inline double
 hand_pills(cairo_t *c, const Frame &f, const pico4_panels::Texts &t, const Pairing &p)
 {
 	const double mid = kTopbarH / 2;
 	double x = f.w - 32;
 	x -= pill(c, t.our("hand_right"), x, mid, p.right ? kGood : kNeutral, true) + 12;
-	pill(c, t.our("hand_left"), x, mid, p.left ? kGood : kNeutral, true);
+	x -= pill(c, t.our("hand_left"), x, mid, p.left ? kGood : kNeutral, true);
+	return f.w - 32 - x;
 }
 
 /*!

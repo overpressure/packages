@@ -287,7 +287,7 @@ text_width(cairo_t *c, const std::string &text, double size, bool bold)
 	PangoLayout *layout = pango_cairo_create_layout(c);
 	PangoFontDescription *font = pango_font_description_from_string(pico4_text::kFamilies);
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
-	pango_font_description_set_weight(font, bold ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL);
+	pango_font_description_set_weight(font, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL); // as drawn
 	pango_layout_set_font_description(layout, font);
 	pango_layout_set_text(layout, text.c_str(), -1);
 	int w, h;
@@ -338,11 +338,11 @@ background(cairo_t *c, const Frame &f)
 /*!
  * The top bar: with @p back_id a way back (an arrow), @p crumb before the @p title ("Overpressure
  * Settings › Updates"), @p hint on the right with its icon, and the setup's progress (0 to 1, -1
- * none) as a line under it.
+ * none) as a line under it. @p reserve keeps room on the right for what the page draws there itself.
  */
 inline void
 topbar(cairo_t *c, const Frame &f, const std::string &title, const std::string &crumb, int back_id, Icon hint_icon,
-       const std::string &hint, double progress = -1)
+       const std::string &hint, double progress = -1, double reserve = 0)
 {
 	set(c, kLine);
 	cairo_rectangle(c, 0, kTopbarH - 1, f.w, 1);
@@ -363,10 +363,11 @@ topbar(cairo_t *c, const Frame &f, const std::string &title, const std::string &
 		pico4_hits_add(f.hits, back_id, bx - 8, 0, s + 16, kTopbarH);
 		x = bx + s + 12;
 	}
+	const double right = f.w - 32 - reserve;
 	double hint_w = 0;
 	if (!hint.empty()) {
 		hint_w = text_width(c, hint, kSmall, false);
-		const double hx = f.w - 32 - hint_w;
+		const double hx = right - hint_w;
 		line_mid(c, hint, hx, mid, hint_w + 2, kSmall, false, kMuted);
 		if (hint_icon != kIcons) {
 			icon(c, hint_icon, hx - 36, mid - 13, 26, kMuted);
@@ -374,7 +375,7 @@ topbar(cairo_t *c, const Frame &f, const std::string &title, const std::string &
 		}
 		hint_w += 24;
 	}
-	const double room = f.w - 32 - hint_w - x;
+	const double room = right - hint_w - x;
 	if (!crumb.empty()) {
 		const double cw = std::min(text_width(c, crumb, kTopText, false), room * 0.6);
 		line_mid(c, crumb, x, mid, cw + 2, kTopText, false, kMuted);
@@ -382,7 +383,7 @@ topbar(cairo_t *c, const Frame &f, const std::string &title, const std::string &
 		line_mid(c, "\xE2\x80\xBA", x, mid, 20, kTopText, false, kMuted); // ›
 		x += 26;
 	}
-	line_mid(c, title, x, mid, f.w - 32 - hint_w - x, kTopText, true, kText);
+	line_mid(c, title, x, mid, right - hint_w - x, kTopText, true, kText);
 }
 
 //! The footer's line over its row of buttons.
@@ -531,7 +532,7 @@ inline double
 pill(cairo_t *c, const std::string &text, double x, double mid, Tone tone, bool right_aligned = false)
 {
 	const double size = 20, pad = 14, dot = tone == kGood ? 18 : 0;
-	const double w = text_width(c, text, size, true) + 2 * pad + dot, h = 36;
+	const double tw = text_width(c, text, size, true), w = tw + 2 * pad + dot, h = 36;
 	if (right_aligned) {
 		x -= w;
 	}
@@ -543,7 +544,7 @@ pill(cairo_t *c, const std::string &text, double x, double mid, Tone tone, bool 
 		set(c, ink);
 		cairo_fill(c);
 	}
-	line_mid(c, text, x + pad + dot, mid, w, size, true, ink);
+	line_mid(c, text, x + pad + dot, mid, tw + 2, size, true, ink); // its own width: a right-to-left one starts right
 	return w;
 }
 

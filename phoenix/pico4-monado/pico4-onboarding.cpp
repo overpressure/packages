@@ -23,7 +23,8 @@
  *
  *   pico4-onboarding [--render DIR [LANGUAGE]]
  *
- * --render draws every page into DIR as PNG files, without SteamVR, in LANGUAGE (Steam's name).
+ * --render draws every page into DIR as PNG files, without SteamVR, in LANGUAGE (Steam's name), and
+ * fails when two of a page's texts overlap.
  */
 #include "pico4_lens_panel.h"
 #include "pico4_onboarding.h"
@@ -411,8 +412,9 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 	p.pairing = s.pairing;
 	p.listen_left = std::max(0.0, PICO4_PAIRING_LISTEN_S - (f.now - s.pairing_at));
 	p.message = s.message;
-	topbar(c, f, t.our("controllers_title"), "", PICO4_HIT_NONE, kIcons, "", (u.page + 1.0) / PICO4_SETUP_PAGES);
-	pico4_pair_ui::hand_pills(c, f, t, p);
+	const double pills = pico4_pair_ui::hand_pills(c, f, t, p);
+	topbar(c, f, t.our("controllers_title"), "", PICO4_HIT_NONE, kIcons, "", (u.page + 1.0) / PICO4_SETUP_PAGES,
+	       pills + 24);
 	const bool one = (s.left || s.right) && !(s.left && s.right);
 	pico4_pair_ui::content(c, f, t, p, one, true);
 	if (one) {
@@ -681,10 +683,12 @@ render(const char *dir, const char *language)
 	t.load(language != nullptr ? language : "english");
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_TOUR_W, PICO4_TOUR_H);
 	int r = 0;
+	pico4_text::recording() = true;
 	auto save = [&](State &s, const char *name, double now = 0) {
 		draw(surface, s, t, now);
 		const std::string file = std::string(dir) + "/" + name + ".png";
 		r |= cairo_surface_write_to_png(surface, file.c_str()) != CAIRO_STATUS_SUCCESS;
+		r |= pico4_text::overlaps(name) > 0;
 	};
 	// The first page as each pairing leaves it: none (listening for the left), one, both.
 	State s;

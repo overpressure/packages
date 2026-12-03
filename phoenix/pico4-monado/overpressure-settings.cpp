@@ -30,7 +30,8 @@
  *
  *   overpressure-settings [--render DIR [LANGUAGE]]
  *
- * --render draws the pages into DIR as PNG files, without SteamVR, in LANGUAGE (Steam's name).
+ * --render draws the pages into DIR as PNG files, without SteamVR, in LANGUAGE (Steam's name), and
+ * fails when two of a page's texts overlap.
  */
 #include "pico4_pair_ui.hpp"
 #include "pico4_pairing.h"
@@ -849,8 +850,8 @@ draw_front(cairo_surface_t *surface, State &s, const Texts &t, double now)
 	p.pairing = s.ctl.pairing;
 	p.listen_left = std::max(0.0, PICO4_PAIRING_LISTEN_S - (now - s.ctl.pairing_at));
 	p.message = s.ctl.message != nullptr ? t.our(s.ctl.message) : "";
-	topbar(c, f, t.our("controllers_title"), "", PICO4_HIT_NONE, kIcons, "");
-	pico4_pair_ui::hand_pills(c, f, t, p);
+	const double pills = pico4_pair_ui::hand_pills(c, f, t, p);
+	topbar(c, f, t.our("controllers_title"), "", PICO4_HIT_NONE, kIcons, "", -1, pills + 24);
 	pico4_pair_ui::content(c, f, t, p, true, false);
 	footer(c, f);
 	const std::string close = t.our("close");
@@ -893,7 +894,9 @@ render(const char *dir, const char *language)
 	auto save = [&](cairo_surface_t *surface, const char *name) {
 		const std::string file = std::string(dir) + "/" + name + ".png";
 		r |= cairo_surface_write_to_png(surface, file.c_str()) != CAIRO_STATUS_SUCCESS;
+		r |= pico4_text::overlaps(name) > 0;
 	};
+	pico4_text::recording() = true;
 	State s;
 	s.about = {"2026.12.0b1", "2026.12.0b0-13-g8b9e107", "2026.12.0b1", "steamos", "2026.12.0b1", "2026.12.1",
 	           "phoenix/7.2-11", "7.2.0-phoenix", "2.9.4-1", "26.1.6-1", "25.1.0-23", 0};
