@@ -4,7 +4,11 @@
  * @file
  * @brief  Lens separation (IPD) and panel brightness on the PICO 4's GD32 MCU.
  *
- * Hold an exclusive flock() for each request and reply. pico4-fan uses the same UART.
+ * The MCU on the UART behind /dev/ttyHS1 moves the lenses, drives the panel backlight, runs the
+ * fan and takes firmware updates. This module builds only three of PICO OS's frames: the position
+ * query (A0 08), GetBrightness (A0 06) and SetBrightness (A0 05) with a level of
+ * PICO4_MIN_BRIGHTNESS to 100; it has no way to build any other frame. pico4-fan shares the port:
+ * both hold an exclusive flock() on it for each transaction.
  *
  * @ingroup drv_pico4
  */
