@@ -1,12 +1,12 @@
 # The PICO 4's power and heat as PICO OS handles them: the fan on the lens-motor MCU, driven from the CPU
 # and GPU sensors with PICO OS's table (pico4-fan); the power-off at a low or hot battery (battery-guard);
 # the power key, a short press to suspend and a 2 s hold to power off (powerkey, with logind leaving
-# the key alone). The preset enables the three services; in a sleep the fan is off, as on PICO OS (systemd-sleep's
-# hook pico4-fan.sleep); the tests run in the build.
+# the key alone); the status LED as PICO OS sets it (status-led). The preset enables the four services; in a
+# sleep the fan is off, as on PICO OS (systemd-sleep's hook pico4-fan.sleep); the tests run in the build.
 pkgname=pico4-power
 pkgver=2026.12.3
-pkgrel=1
-pkgdesc="PICO 4 fan control, battery guard and power key, as on PICO OS"
+pkgrel=2
+pkgdesc="PICO 4 fan control, battery guard, power key and status LED, as on PICO OS"
 arch=(any)
 url="https://github.com/overpressure/phoenix/blob/main/docs/cooling.md"
 license=(Unlicense)
@@ -14,8 +14,9 @@ depends=(python systemd)
 source=(pico4-fan pico4-fan.service pico4-fan.sleep
         battery-guard pico4-battery-guard.service
         powerkey pico4-powerkey.service 50-pico4-power-key.conf
+        status-led pico4-status-led.service
         50-pico4-power.preset
-        test_fan.py test_battery_guard.py test_power_key.py)
+        test_fan.py test_battery_guard.py test_power_key.py test_status_led.py)
 sha256sums=('81899ac36a3ca784da208b1426e6e6f7fe777ebc6ece8c99eda84e97acf892cd'
             'b90a8564bbec7d3c3e8b3a6d0c863a552578117e0f8e8967168a7d7f7e7fe03b'
             '6280eb7a942af172c04bacadb2d04cfe559f4d8f63675d87db81dcce87a52676'
@@ -24,20 +25,23 @@ sha256sums=('81899ac36a3ca784da208b1426e6e6f7fe777ebc6ece8c99eda84e97acf892cd'
             'b418cb19ac9ec4367e5a8e0661dda65688fb4e91c62d23e47c362069a04b2437'
             '19f248403bfba342c224978e08895a450327c4d47d7aa7e1d8e201e406d53cf5'
             'fccd2ff01aa3835c45a63fe7e2ef894b51d9008b04bf4f2214659a6788e6764d'
-            '96909ecb295fe2f72e5967f279a468d2670a9b514c261ee8fbdf42035dc98aa7'
+            '2b99ab0750b891a42b8ae62d332019361c0d19bac4950cb7a4d5a116a12305eb'
+            'd2c226f50a1c3029888921ff44c135d265952e6cfd488b7d91b3503d3c4939b3'
+            'e9ca686d1b78eed2e1f7ee7efdbc65e996d59400d1e14a84c3bda892736251c6'
             'f0557038297791bba0fde3efc28d25a565f7ef338dc38cd65ff4dbea0fdada59'
             '5f5df141aef42f012da84adb920ac3db4e4a8620bc1dd0059d88fc8579f43251'
-            'e403426890c10267a02693e04e06ddbbfc0be30fd3130aa089e2b80c921d1886')
+            'e403426890c10267a02693e04e06ddbbfc0be30fd3130aa089e2b80c921d1886'
+            '630cae3a000e3aaea81105a54c9842a3236fe40ac606e0335231b8900b6552d0')
 
 build() {
-  python3 -B -m unittest test_fan test_battery_guard test_power_key
+  python3 -B -m unittest test_fan test_battery_guard test_power_key test_status_led
 }
 
 package() {
   install -Dm755 pico4-fan -t "$pkgdir/usr/bin"
-  install -Dm755 battery-guard powerkey -t "$pkgdir/usr/libexec/pico4"
+  install -Dm755 battery-guard powerkey status-led -t "$pkgdir/usr/libexec/pico4"
   install -Dm755 pico4-fan.sleep "$pkgdir/usr/lib/systemd/system-sleep/pico4-fan"
-  install -Dm644 pico4-fan.service pico4-battery-guard.service pico4-powerkey.service \
+  install -Dm644 pico4-fan.service pico4-battery-guard.service pico4-powerkey.service pico4-status-led.service \
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 50-pico4-power-key.conf -t "$pkgdir/usr/lib/systemd/logind.conf.d"
   install -Dm644 50-pico4-power.preset -t "$pkgdir/usr/lib/systemd/system-preset"

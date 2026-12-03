@@ -1,0 +1,15 @@
+# The status LED as PICO OS sets it (docs/internals/cooling.md#the-status-led): the battery's charge while
+# charging, blue with the screen on, a red blink at a low or warm battery, a blue blink at shutdown.
+[Unit]
+Description=PICO 4 status LED
+ConditionPathExists=/sys/class/leds/rgb:status
+
+[Service]
+ExecStart=/usr/libexec/pico4/status-led
+# Only when the system is going down: PICO OS's shutdown blink.
+ExecStop=/usr/libexec/pico4/status-led stop
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
