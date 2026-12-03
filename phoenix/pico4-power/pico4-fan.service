@@ -1,7 +1,8 @@
 # Fan control (docs/cooling.md): the fan on the lens-motor MCU (ttyHS1), driven
 # from the CPU and GPU sensors with PICO OS's table, plus full speed from
 # 95 °C. Settings (PICO4_FAN_PROFILE, PICO4_FAN_TABLE, PICO4_FAN_BOOST) go in
-# /etc/pico4/fan.conf. When the service stops, the fan keeps its duty.
+# /etc/pico4/fan.conf. When the service stops, the fan keeps its duty. In a sleep
+# the fan is off, as on PICO OS (systemd-sleep's hook pico4-fan.sleep tells the daemon).
 # The condition is the fan's UART, by its sysfs entry.
 [Unit]
 Description=PICO 4 fan control

@@ -3,17 +3,21 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Callable
 from unittest import mock
 
 PATH = Path(__file__).resolve().parent / "pico4-fan"
@@ -640,6 +644,165 @@ class DaemonTest(unittest.TestCase):
         daemon.cycle()
         self.assertEqual(daemon.sent, 35)
         self.assertEqual(self.mcu.frames, [])
+
+
+class SleepTest(unittest.TestCase):
+    """PICO OS's fan service in a sleep: the duty 0 at once, no sensor reads, the table's duty at once on the wake."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clock = Clock()
+        self.mcu = FakeMcu()
+        self.temps = {name: mc(73) for name in STOCK_SENSORS}
+        self.reads = []
+        self.logs = []
+        self.state = Path(self.tmp.name) / "state.json"
+        self.daemon = fan.Daemon(
+            fan.Controller(LATE),
+            [fan.Sensor(name, name) for name in STOCK_SENSORS],
+            fan.Fan(self.mcu),
+            self.read,
+            clock=self.clock,
+            log=self.logs.append,
+            state_path=self.state,
+            profile="late",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, path: str) -> int | None:
+        self.reads.append(path)
+        return self.temps.get(path)
+
+    def advance(self, seconds: float) -> None:
+        for _ in range(round(seconds / fan.PERIOD)):
+            self.daemon.cycle()
+            self.clock.ticks += 1
+
+    def written(self) -> dict:
+        return json.loads(self.state.read_text())
+
+    def test_the_fan_is_off_at_once_and_the_sensors_are_left_alone(self):
+        self.advance(12)
+        self.assertEqual(self.mcu.duty, 35)
+        self.daemon.wanted = True
+        reads, sets = len(self.reads), len(self.mcu.sets())
+        self.advance(0.2)
+        self.assertEqual(self.mcu.sets()[sets:], [0])
+        self.assertEqual(self.mcu.duty, 0)
+        state = self.written()  # at once, not after STATE_EVERY
+        self.assertEqual((state["sleep"], state["duty"], state["reason"], state["rpm"]), (True, 0, "sleep", None))
+        self.advance(30)
+        self.assertEqual(len(self.reads), reads)
+        self.assertEqual(self.mcu.sets()[sets:], [0])  # no refresh in the sleep
+        self.assertIn("sleep: the fan off, as PICO OS's", self.logs)
+        self.assertIn("duty 0 % (sleep)", self.logs)
+
+    def test_the_wake_sends_the_table_at_once_from_the_means_as_they_were(self):
+        self.advance(12)
+        self.daemon.wanted = True
+        self.advance(5)
+        for name in self.temps:
+            self.temps[name] = mc(40)  # cooler after the sleep; the means still hold 73 °C
+        self.daemon.wanted = False
+        sets = len(self.mcu.sets())
+        self.advance(0.2)
+        self.assertEqual(self.mcu.sets()[sets:], [35])
+        self.assertFalse(self.written()["sleep"])
+        self.assertIn("wake: control resumes", self.logs)
+
+    def test_a_failed_send_in_the_sleep_is_retried_each_second(self):
+        self.advance(12)
+        self.daemon.wanted = True
+        self.mcu.fail = 1
+        self.advance(0.2)
+        self.assertNotEqual(self.mcu.duty, 0)
+        self.assertNotEqual(self.written()["duty"], 0)
+        self.advance(1)
+        self.assertEqual(self.mcu.duty, 0)
+        self.assertEqual(self.written()["duty"], 0)
+
+    def test_without_a_wake_control_resumes_after_a_minute(self):
+        self.advance(12)
+        self.daemon.wanted = True
+        self.advance(fan.SLEEP_GUARD - 0.2)
+        self.assertEqual(self.mcu.duty, 0)
+        self.advance(0.4)
+        self.assertEqual(self.mcu.duty, 35)
+        self.assertFalse(self.daemon.wanted)
+        self.assertIn("no wake 60 s after the sleep: control resumes", self.logs)
+
+    def test_dry_run_sleeps_without_the_mcu(self):
+        daemon = fan.Daemon(
+            fan.Controller(LATE),
+            [fan.Sensor("cpu-0-0-usr", "x")],
+            None,
+            {"x": mc(73)}.get,
+            clock=self.clock,
+            log=self.logs.append,
+            state_path=None,
+        )
+        daemon.cycle()
+        daemon.wanted = True
+        daemon.cycle()
+        self.assertEqual(daemon.sent, 0)
+        self.assertEqual(self.mcu.frames, [])
+
+    def hook(
+        self, word: str, daemon_pid: int | None, kill: Callable[[int, int], None] | None = None, timeout: float = 0.5
+    ) -> tuple[int, mock.MagicMock, str]:
+        err = io.StringIO()
+        with (
+            mock.patch.object(fan, "daemon_pid", return_value=daemon_pid),
+            mock.patch.object(fan.os, "kill", side_effect=kill) as killed,
+            contextlib.redirect_stderr(err),
+        ):
+            code = fan.cmd_sleep(argparse.Namespace(command=word, timeout=timeout), state=self.state)
+        return code, killed, err.getvalue()
+
+    def test_the_hook_signals_the_daemon_and_waits_for_its_state(self):
+        def daemon(_pid: int, sig: int) -> None:
+            self.daemon.wanted = sig == fan.signal.SIGUSR1
+            self.advance(0.2)
+
+        code, killed, err = self.hook("sleep", 4321, daemon)
+        self.assertEqual((code, err), (0, ""))
+        killed.assert_called_once_with(4321, fan.signal.SIGUSR1)
+        self.assertEqual(self.mcu.duty, 0)
+        code, killed, err = self.hook("wake", 4321, daemon)
+        self.assertEqual((code, err), (0, ""))
+        killed.assert_called_once_with(4321, fan.signal.SIGUSR2)
+
+    def test_the_hook_without_a_daemon_lets_the_sleep_go_on(self):
+        code, killed, err = self.hook("sleep", None)
+        self.assertEqual(code, 0)
+        killed.assert_not_called()
+        self.assertIn("no daemon runs", err)
+
+    def test_the_hook_reports_a_daemon_that_does_not_confirm(self):
+        self.advance(1)  # a state file without the sleep
+        code, _killed, err = self.hook("sleep", 4321, lambda *_: None, timeout=0.1)
+        self.assertEqual(code, 1)
+        self.assertIn("did not confirm the sleep", err)
+
+    def test_systemd_sleep_s_hook(self):
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash")
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir()
+        calls = Path(self.tmp.name) / "calls"
+        stand_in = bin_dir / "pico4-fan"
+        stand_in.write_bytes(f'#!/bin/sh\necho "$*" >> {calls}\n'.encode())
+        stand_in.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        hook = PATH.with_name("pico4-fan.sleep")
+        for args in (("pre", "suspend"), ("post", "suspend"), ("pre", "hibernate", "x")):
+            subprocess.run([bash, str(hook), *args], env=env, check=True)  # noqa: S603  # the recipe's own hook
+        self.assertEqual(calls.read_text().splitlines(), ["sleep", "wake", "sleep"])
+        subprocess.run([bash, str(hook)], env=env, check=True)  # noqa: S603  # no argument: nothing
+        self.assertEqual(len(calls.read_text().splitlines()), 3)
 
 
 def synthetic_serial(ninth: str, code: str = "000", seventeenth: str = "0") -> bytes:

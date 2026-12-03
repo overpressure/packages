@@ -1,0 +1,9 @@
+#!/bin/bash
+# systemd-sleep's hook (docs/cooling.md): the fan off before the sleep, as PICO OS's fan service
+# does when the headset sleeps, and its control back after the wake. A failure never stops the sleep.
+set -euo pipefail
+
+case "${1-}" in
+pre) exec pico4-fan sleep ;;
+post) exec pico4-fan wake ;;
+esac
