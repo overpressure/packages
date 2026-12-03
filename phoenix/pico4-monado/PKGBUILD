@@ -19,7 +19,7 @@
 # overlays (Overpressure Settings' dashboard tab, the first-run setup).
 pkgname=pico4-monado
 pkgver=25.1.0
-pkgrel=23
+pkgrel=24
 arch=(aarch64)
 url="https://monado.freedesktop.org"
 license=(BSL-1.0)
