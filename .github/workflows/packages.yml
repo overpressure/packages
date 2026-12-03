@@ -65,6 +65,12 @@ jobs:
           uvx ruff@0.17.4 format --check .
           uvx ruff@0.17.4 check .
           uvx ty@0.0.98 check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: overpressure/overpressure
+          path: .overpressure
+      - name: The documents' links, and AGENTS.md with CLAUDE.md a link to it (overpressure's check-docs)
+        run: python3 .overpressure/scripts/check-docs.py --repo .
       - name: The workflows
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
       - name: The packages to build
