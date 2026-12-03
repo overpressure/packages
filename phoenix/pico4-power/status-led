@@ -146,9 +146,10 @@ class Stock:
             light = battery_light(now)
         if last is not None and last.plugged and not now.plugged:
             light = power_light(now)
-        if changed and now.status != "Charging" and (now.plugged or now.screen_on):
-            if not (now.plugged and now.status == "Full"):
-                light = power_light(now)
+        # The power manager's battery broadcast: not while charging, and full on the cable is the battery service's.
+        full_on_cable = now.plugged and now.status == "Full"
+        if changed and now.status != "Charging" and (now.plugged or now.screen_on) and not full_on_cable:
+            light = power_light(now)
         if last is not None and last.screen_on != now.screen_on and not now.plugged:
             # Going to sleep: off. Waking: notifyLedStatus runs before the screen is on, so stock shows blue at
             # the next battery broadcast; here at once.
