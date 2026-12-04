@@ -5,7 +5,7 @@
 # (pico4-base's preinit, from the data partition's copy and the dsp partition); this package holds the
 # root's own programs and its mount points. The image-processing tests run natively first.
 pkgname=pico4-slamd
-pkgver=2026.11.22
+pkgver=2026.12.4
 pkgrel=1
 pkgdesc="PICO 4 head tracker host for PICO OS's libSlam in its bionic root"
 arch=(aarch64)
@@ -34,7 +34,7 @@ sha256sums=('24d211e81a71dfd7c3e59a15f4adcb46c6c64c63f7e58576378e3cf8c0c309d5'
             '608befe2639f75341ac4814027b8a68464dc66112bd284bbadd9040ba9b22014'
             'f7fe40aa72ef0d7af23d3de894906e11630e5d36c2d3eb26018c465b6a303144'
             '81435015c4f43e39480e7e82b88d3208ce5d8c7eea1127917972796bd92cb79b'
-            '3158cf7a88e8f8d50b63f9b49d28df2ca43cdd69daacbec632e3af964ea11730')
+            '295ad772a5be3b0d0daa4d709df53de504546d97f1449a19ba7c8e0f42365ea2')
 
 build() {
   python3 -B -m unittest test_slamd

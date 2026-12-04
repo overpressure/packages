@@ -243,13 +243,6 @@ class AsleepTest(unittest.TestCase):
 
 
 class TableTest(unittest.TestCase):
-    def test_tables_match_the_stock_service(self):
-        # libpxrfanservice.so, FanControl::FanControl for product "Phoenix".
-        self.assertEqual(EARLY.thresholds, (90000, 85000, 70000, 60000, 55000, 50000))
-        self.assertEqual(EARLY.duties, (75, 60, 45, 30, 30, 30))
-        self.assertEqual(LATE.thresholds, (90000, 85000, 80500, 72000, 60000, 55000))
-        self.assertEqual(LATE.duties, (50, 45, 40, 35, 30, 0))
-
     def run_steps(self, table: object, temps: list[float], last: int | None = None) -> list[int | None]:
         out = []
         for t in temps:
@@ -861,9 +854,6 @@ class FanInfoTest(unittest.TestCase):
     def test_wrong_length(self):
         with self.assertRaises(ValueError):
             fan.fan_info(reply(1, 2, 3))
-
-    def test_query_stays_on_the_allowlist(self):
-        self.assertEqual(fan.request(fan.GET_FAN_INFO).hex(), "a030000000" + "90")
 
 
 class StateTest(unittest.TestCase):

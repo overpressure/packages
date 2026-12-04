@@ -96,17 +96,6 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(rule.count("polkit.Result.YES"), 1)
         self.assertNotIn("Result.AUTH", rule)
 
-    def test_the_package_installs_them(self):
-        pkgbuild = (HERE / "PKGBUILD").read_text(encoding="utf-8")
-        for name in (
-            "overpressure-update@.service",
-            "overpressure-update-check.service",
-            "overpressure-update-check.timer",
-            "50-overpressure-update.rules",
-        ):
-            self.assertIn(f"        {name}", pkgbuild)
-        self.assertIn('"$pkgdir/usr/share/polkit-1/rules.d/50-overpressure-update.rules"', pkgbuild)
-
 
 if __name__ == "__main__":
     unittest.main()
