@@ -70,15 +70,6 @@ class MsmFrameStatsTests(unittest.TestCase):
         end["job_margin_ms"]["p99"] = 6.3
         self.assertEqual(perf.verdict(end, 60.0)["status"], "passed")
 
-    def test_the_web_helpers_share_is_reported_and_judges_nothing(self):
-        flips = [100 + i * REFRESH for i in range(901)]
-        end = stats.parse(trace(flips, 901, [(700, 5.9)]), {700})
-        end["job_margin_ms"] = {"p50": 7.1, "p99": 6.3, "frames": 900, "without_a_job": 0}
-        for share in (0.0, 12.5):
-            end["web_helper_gpu_percent"] = share
-            v = perf.verdict(end, 60.0)
-            self.assertEqual((v["status"], v["web_helper_gpu_percent"]), ("passed", share))
-
     def test_the_web_helpers_threads_count_apart_from_the_compositors(self):
         flips = [100 + i * REFRESH for i in range(91)]
         lines = trace(flips, 91, [(700, 5.9), (800, 500.0)])

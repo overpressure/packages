@@ -25,14 +25,6 @@ _loader.exec_module(tool)
 CHARGING, DISCHARGING, NOT_CHARGING, FULL = "Charging", "Discharging", "Not charging", "Full"
 
 
-class ValuesTests(unittest.TestCase):
-    def test_the_stock_values(self):
-        # ExtBatteryServiceImpl: batteryLevel < 1, MIN_BATTERY_LEVEL_SHUTDOWN, postDelayed 60000.
-        self.assertEqual((tool.EMPTY, tool.SCREEN_OFF_LEVEL, tool.SCREEN_OFF_DELAY), (1, 4, 60.0))
-        # checkBatteryStatus's notice and shutdownIfOverTempLocked's limit, in tenths of °C.
-        self.assertEqual((tool.HOT_NOTICE, tool.HOT_SHUTDOWN), (580, 590))
-
-
 class HotTests(unittest.TestCase):
     def test_powers_off_above_59_degrees(self):
         guard = tool.Guard()

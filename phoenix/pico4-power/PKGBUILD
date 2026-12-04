@@ -4,8 +4,8 @@
 # the key alone); the status LED as PICO OS sets it (status-led). The preset enables the four services; in a
 # sleep the fan is off, as on PICO OS (systemd-sleep's hook pico4-fan.sleep); the tests run in the build.
 pkgname=pico4-power
-pkgver=2026.12.3
-pkgrel=2
+pkgver=2026.12.4
+pkgrel=1
 pkgdesc="PICO 4 fan control, battery guard, power key and status LED, as on PICO OS"
 arch=(any)
 url="https://github.com/overpressure/phoenix/blob/main/docs/cooling.md"
@@ -28,10 +28,10 @@ sha256sums=('81899ac36a3ca784da208b1426e6e6f7fe777ebc6ece8c99eda84e97acf892cd'
             '09cb202f462560346e18f63e8a09bb1c53d19189547ac8b60639913695851908'
             'd2c226f50a1c3029888921ff44c135d265952e6cfd488b7d91b3503d3c4939b3'
             'e9ca686d1b78eed2e1f7ee7efdbc65e996d59400d1e14a84c3bda892736251c6'
-            'f0557038297791bba0fde3efc28d25a565f7ef338dc38cd65ff4dbea0fdada59'
-            '5f5df141aef42f012da84adb920ac3db4e4a8620bc1dd0059d88fc8579f43251'
-            'e403426890c10267a02693e04e06ddbbfc0be30fd3130aa089e2b80c921d1886'
-            '630cae3a000e3aaea81105a54c9842a3236fe40ac606e0335231b8900b6552d0')
+            '2933b30c10a5d20347705f7a7b54bcfc1cf5121dd040bc23815d209ca34479d1'
+            '5edf30f7fde72465d7f812df1213472d09e602bf6471db6d5da39d7280bf8209'
+            '9870a35718c891ad51ebe9da76c6dfa141874d0874fa4ebc555d9749137ef01e'
+            '140ff40f372872657c627deace5ca82532361c6b2d4b8c99d09dcacf46ea40a9')
 
 build() {
   python3 -B -m unittest test_fan test_battery_guard test_power_key test_status_led

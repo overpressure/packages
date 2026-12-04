@@ -8,8 +8,8 @@
 # session's user may start (its polkit rule), and its daily check. The preset enables the services and the timer;
 # the tests run in the build.
 pkgname=overpressure-base
-pkgver=2026.12.2
-pkgrel=2
+pkgver=2026.12.4
+pkgrel=1
 pkgdesc="overpressure's installed system: preinit, storage and recovery policy, USB link"
 arch=(any)
 url="https://github.com/overpressure/overpressure/blob/main/docs/runtime.md"
@@ -71,7 +71,7 @@ sha256sums=('952324c99b08f87f6d318258eb24915ed4f18a4f9fa219e756bbca70d5bd8396'
             '42e864cce089ddec10704c74a404d4713e9b1371284e88e29c8a396f43e0bf42'
             '7e2e20deeb0a824f77178be78dd3b52ba3b0eea92723b634279adc2c5e0d38b7'
             '3daf42f9b44dfcf6d4ae65018d633198503fa9071596c443a188fe37ec379d78'
-            'c7dd064ee8c73ae16f18be269c41411820408678cd467e4324cd2414a3b3897e'
+            'fe7fb9ba139be31b4bb9aca8ae35373b5ff21ce4bc5c47b2b9d8f880f0f39071'
             'f5f3580f84c53379b59a4de7aa206ba88975a439939a4b8eded66bd5dcced147'
             '7983dff5891f654806fdf7b0ac36683df4b13d8ae291e439c3a90ee5abb5ab4e'
             'b45bf0dbde89f82a75cd782acce1773f1e2b7d2b0322d66be50c71782dac0eea'

@@ -48,6 +48,8 @@ class VerdictTests(unittest.TestCase):
         self.assertAlmostEqual(v["late_percent"], 100 * 2 / 2700, places=2)
         self.assertEqual(v["gpu_ms"]["mean"], 3.1)
         self.assertEqual(v["limits"]["commit_hz_min"], 85.5)
+        # Up to the agreed limit of 90 °C; 90.5 °C fails (the heat case below).
+        self.assertEqual(perf.verdict(FRAMES, 90.0)["status"], "passed")
 
     def test_each_limit_fails_on_its_own(self):
         cases = [
@@ -96,10 +98,6 @@ class VerdictTests(unittest.TestCase):
                 check=True,
             ).stdout
             self.assertEqual(json.loads(out)["status"], "failed")
-
-    def test_up_to_the_agreed_limit_of_90_c_passes(self):
-        self.assertEqual(perf.verdict(FRAMES, 90.0)["status"], "passed")
-        self.assertEqual(perf.verdict(FRAMES, 90.5)["failures"], ["hottest zone 90.5 °C, above 90.0 °C"])
 
 
 if __name__ == "__main__":

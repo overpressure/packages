@@ -4,7 +4,7 @@
 # the microphone muted while the headset is off the head. The preset enables the audio target; the tests
 # run in the build.
 pkgname=pico4-audio
-pkgver=2026.12.3
+pkgver=2026.12.4
 pkgrel=1
 pkgdesc="PICO 4 audio: the ADSP, its audio process, the sound card's routes and calibration, the microphone mute"
 arch=(any)
@@ -44,7 +44,7 @@ sha256sums=('5789e02ea04b1a1100faabd0805891703a8916d00be1ff90f428c16db831308f'
             '6e73ec6b6f791a857336992b81c95eaafdc8b221f64eb3f8e090c6bd2bb39c3f'
             'e6cce0d239fc1389d007aecb5a00d121076deb72963a79149edf05a009c9c38f'
             '939fd8440eaede54fdbd64642493befc72d6d64cd500834912f2a56aec116b2f'
-            'ecba7a9a64a70f6e0cb81f9e537175441ed903dce6ebe46cc55c50953f534b89'
+            'af547eeb877d2d837285cb6bbd6c7aa2f0d5f1c27b6c924ddd3e619a68607150'
             '179f021b124a78032d57233419710aafd98bbc313e36a2e57599c51be0f05766')
 
 build() {

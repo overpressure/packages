@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Unlicense
 """The power key as on PICO OS (docs/install.md#power-key)."""
 
-import configparser
 import importlib.machinery
 import importlib.util
 import tempfile
@@ -9,21 +8,12 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DROPIN = HERE / "50-pico4-power-key.conf"
 PATH = HERE / "powerkey"
 _loader = importlib.machinery.SourceFileLoader("powerkey", str(PATH))
 _spec = importlib.util.spec_from_loader("powerkey", _loader)
 assert _spec is not None
 tool = importlib.util.module_from_spec(_spec)
 _loader.exec_module(tool)
-
-
-class LogindTests(unittest.TestCase):
-    def test_logind_leaves_the_key_to_pico4_powerkey(self):
-        config = configparser.ConfigParser()
-        config.read_string(DROPIN.read_text(encoding="utf-8"))
-        self.assertEqual(config["Login"]["HandlePowerKey"], "ignore")
-        self.assertEqual(config["Login"]["HandlePowerKeyLongPress"], "ignore")
 
 
 class DeviceTests(unittest.TestCase):

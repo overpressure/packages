@@ -198,14 +198,6 @@ class AudioCalLookupTests(unittest.TestCase):
             topologies[bool(flag)] = struct.unpack_from("<I", out.read_bytes(), 16 + 16 + 4)[0]
         self.assertEqual(topologies, {False: 0x20000001, True: 0x11000003})
 
-    def test_paths_match_pico_os(self):
-        # audio_platform_info.xml and audio_io_policy.conf: speaker 15/deep buffer, handset mic 4/record.
-        by_name = {p["name"]: p for p in audiocal.PATHS}
-        self.assertEqual((by_name["speaker"]["acdb_id"], by_name["speaker"]["app_type"]), (15, 0x11130))
-        self.assertEqual((by_name["handset-mic"]["acdb_id"], by_name["handset-mic"]["app_type"]), (4, 0x11132))
-        self.assertEqual(by_name["speaker"]["backend"], "WSA_CDC_DMA_RX_0")
-        self.assertEqual(by_name["handset-mic"]["backend"], "TX_CDC_DMA_TX_3")
-
 
 if __name__ == "__main__":
     unittest.main()

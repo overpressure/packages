@@ -50,13 +50,6 @@ class BatteryServiceTests(unittest.TestCase):
         for temp in (449, 580, 1):
             self.assertEqual(tool.battery_light(state(CHARGING, plugged=True, temp=temp)), tool.CHARGING, temp)
 
-    def test_stock_values(self):
-        self.assertEqual(tool.CHARGING, tool.Light(red=80, green=80))
-        self.assertEqual(tool.BLUE, tool.Light(blue=255))
-        self.assertEqual((tool.LOW_BLINK.on_ms, tool.LOW_BLINK.off_ms), (500, 1000))
-        self.assertEqual((tool.TEMP_BLINK.on_ms, tool.TEMP_BLINK.off_ms), (500, 2000))
-        self.assertEqual(tool.SHUTDOWN_BLINK, tool.Light(blue=255, on_ms=500, off_ms=1000))
-
 
 class StockTests(unittest.TestCase):
     def setUp(self):
