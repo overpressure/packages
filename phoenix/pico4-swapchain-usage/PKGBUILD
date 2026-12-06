@@ -1,8 +1,9 @@
 # SteamVR's compositor's swapchains on Valve's kernel: without the storage usage
-# it never uses, so that they can be compressed, and paced as the stock path paces them. An implicit
-# Vulkan layer, active only in vrcompositor.
+# it never uses, so that they can be compressed, and paced as the stock path paces them; and its lens
+# distortion pass without the depth clear that no frame of a game uses. An implicit Vulkan layer, active
+# only in vrcompositor.
 pkgname=pico4-swapchain-usage
-pkgver=2026.11.22
+pkgver=2026.12.6
 pkgrel=1
 pkgdesc="PICO 4 pacing and scanout usage for SteamVR's compositor"
 arch=(aarch64)
@@ -11,7 +12,7 @@ license=(Unlicense)
 depends=(glibc vulkan-icd-loader)
 makedepends=(vulkan-headers)
 source=(pico4-swapchain-usage.c VkLayer_PICO4_swapchain_usage.json)
-sha256sums=('313e5fe0aaffc759daa9c45ffd98bbba47264387508f0c0a3f645de7654541fc'
+sha256sums=('05ff0c3cb3ab24cdd2a78aea76daf079e096c22d6484fc9b742f0467bd103d62'
             '951970081844f1ddceac3ed0fbfd58f23b40db81ff11a62b08cd506ea1fa4856')
 
 build() {

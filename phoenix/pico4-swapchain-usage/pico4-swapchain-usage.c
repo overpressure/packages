@@ -16,6 +16,10 @@
  * not fit between two vblanks on this GPU, and each frame it misses shows as the view jumping during
  * a head turn. The layer publishes the lead for the driver in SteamVR, which predicts its poses that
  * much further, for the real vblank.
+ *
+ * And it clears the depth buffer of the compositor's lens distortion pass only in the frames that
+ * use it (PICO4_LAZY_DEPTH_CLEAR=1): while a game shows, none does, and the clear is half of the
+ * compositor's GPU time.
  */
 
 #include <errno.h>
@@ -292,6 +296,601 @@ get_counter(VkDevice device, VkSwapchainKHR swapchain, VkSurfaceCounterFlagBitsE
 	return result;
 }
 
+/*
+ * A render pass's depth attachment, cleared only once something uses it (PICO4_LAZY_DEPTH_CLEAR=1).
+ *
+ * The compositor's lens distortion pass has a depth attachment for what else it may draw there
+ * (the system layer's models), and clears it at the start of every frame. While a game shows,
+ * nothing in the pass tests or writes depth; without tiling (Valve's Mesa settings) that clear is
+ * 1.3 ms of the pass's 2.7 ms on this GPU, every frame (docs/session.md, performance).
+ *
+ * Such a pass begins here without the clear: with a second render pass, compatible with the one
+ * asked for, whose depth attachment loads nothing. The clear follows as vkCmdClearAttachments
+ * before the first pipeline that tests or writes depth, so every draw that can see the depth
+ * buffer finds it as cleared as before. Only what is known to be the same takes this path: one
+ * device, single-sampled depth without stencil that is cleared and not stored, read by nothing
+ * else, one layer, commands recorded inline. Anything else begins the pass as asked.
+ */
+#define MAX_LAZY_PASSES 16
+#define MAX_LAZY_ATTACHMENTS 8
+#define MAX_PLAIN_PIPELINES 64
+#define MAX_LAYERED 16
+#define MAX_RECORDINGS 32
+
+struct lazy_pass
+{
+	VkRenderPass asked;  //!< The compositor's.
+	VkRenderPass used;   //!< The same without the depth clear.
+	uint32_t depth;      //!< The depth attachment's index.
+	uint32_t with_depth; //!< A bit per subpass that has it.
+};
+
+//! A command buffer between its begin and its end.
+struct recording
+{
+	VkCommandBuffer buffer;
+	bool depth_pipeline; //!< The bound graphics pipeline may test or write depth.
+	bool in_pass;        //!< Inside a pass begun without its depth clear, which is still owed.
+	uint32_t with_depth;
+	uint32_t subpass;
+	VkClearValue value;
+	VkRect2D area;
+};
+
+static struct
+{
+	VkDevice device;
+	bool off; //!< A pass could not get its clear (see lazy_next_subpass): no more passes this way.
+	PFN_vkCreateRenderPass2 create_render_pass2;
+	PFN_vkDestroyRenderPass destroy_render_pass;
+	PFN_vkCreateGraphicsPipelines create_graphics_pipelines;
+	PFN_vkDestroyPipeline destroy_pipeline;
+	PFN_vkCreateFramebuffer create_framebuffer;
+	PFN_vkDestroyFramebuffer destroy_framebuffer;
+	PFN_vkBeginCommandBuffer begin_command_buffer;
+	PFN_vkEndCommandBuffer end_command_buffer;
+	PFN_vkCmdBeginRenderPass begin_render_pass;
+	PFN_vkCmdBeginRenderPass2 begin_render_pass2;
+	PFN_vkCmdNextSubpass next_subpass;
+	PFN_vkCmdNextSubpass2 next_subpass2;
+	PFN_vkCmdEndRenderPass end_render_pass;
+	PFN_vkCmdEndRenderPass2 end_render_pass2;
+	PFN_vkCmdBindPipeline bind_pipeline;
+	PFN_vkCmdExecuteCommands execute_commands;
+	PFN_vkCmdClearAttachments clear_attachments;
+	struct lazy_pass passes[MAX_LAZY_PASSES];
+	VkPipeline plain[MAX_PLAIN_PIPELINES]; //!< Pipelines that neither test nor write depth.
+	VkFramebuffer layered[MAX_LAYERED];    //!< Framebuffers with more than one layer.
+	bool layered_unknown;                  //!< More of them than fit: every framebuffer may be one.
+	struct recording recordings[MAX_RECORDINGS];
+} lazy;
+
+static bool
+lazy_wanted(void)
+{
+	const char *value = getenv("PICO4_LAZY_DEPTH_CLEAR");
+	return value != NULL && strcmp(value, "1") == 0 && is_compositor();
+}
+
+static struct lazy_pass *
+lazy_find_pass(VkRenderPass asked)
+{
+	for (int i = 0; i < MAX_LAZY_PASSES; i++) {
+		if (lazy.passes[i].asked == asked) {
+			return &lazy.passes[i];
+		}
+	}
+	return NULL;
+}
+
+static struct recording *
+lazy_find_recording(VkCommandBuffer buffer)
+{
+	for (int i = 0; i < MAX_RECORDINGS; i++) {
+		if (lazy.recordings[i].buffer == buffer) {
+			return &lazy.recordings[i];
+		}
+	}
+	return NULL;
+}
+
+/*!
+ * Whether @p info has one depth attachment that can be cleared later instead: cleared, not stored,
+ * single-sampled, without stencil, and referenced only as the depth attachment.
+ */
+static bool
+lazy_depth_attachment(const VkRenderPassCreateInfo2 *info, uint32_t *out_depth, uint32_t *out_with_depth)
+{
+	uint32_t depth = VK_ATTACHMENT_UNUSED, with_depth = 0;
+	if (info->attachmentCount > MAX_LAZY_ATTACHMENTS || info->subpassCount > 32) {
+		return false;
+	}
+	for (uint32_t i = 0; i < info->subpassCount; i++) {
+		const VkSubpassDescription2 *subpass = &info->pSubpasses[i];
+		const VkAttachmentReference2 *ref = subpass->pDepthStencilAttachment;
+		if (subpass->pNext != NULL || subpass->viewMask != 0) {
+			return false; // A depth resolve reads it; views are layers.
+		}
+		if (ref == NULL || ref->attachment == VK_ATTACHMENT_UNUSED) {
+			continue;
+		}
+		if (depth != VK_ATTACHMENT_UNUSED && depth != ref->attachment) {
+			return false;
+		}
+		depth = ref->attachment;
+		with_depth |= 1u << i;
+	}
+	if (depth >= info->attachmentCount) {
+		return false;
+	}
+	for (uint32_t i = 0; i < info->subpassCount; i++) {
+		const VkSubpassDescription2 *subpass = &info->pSubpasses[i];
+		for (uint32_t k = 0; k < subpass->inputAttachmentCount; k++) {
+			if (subpass->pInputAttachments[k].attachment == depth) {
+				return false;
+			}
+		}
+		for (uint32_t k = 0; k < subpass->colorAttachmentCount; k++) {
+			if (subpass->pColorAttachments[k].attachment == depth ||
+			    (subpass->pResolveAttachments != NULL && subpass->pResolveAttachments[k].attachment == depth)) {
+				return false;
+			}
+		}
+	}
+	const VkAttachmentDescription2 *a = &info->pAttachments[depth];
+	bool depth_only = a->format == VK_FORMAT_D16_UNORM || a->format == VK_FORMAT_X8_D24_UNORM_PACK32 ||
+	                  a->format == VK_FORMAT_D32_SFLOAT;
+	if (a->pNext != NULL || !depth_only || a->samples != VK_SAMPLE_COUNT_1_BIT ||
+	    a->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR ||
+	    (a->storeOp != VK_ATTACHMENT_STORE_OP_DONT_CARE && a->storeOp != VK_ATTACHMENT_STORE_OP_NONE)) {
+		return false;
+	}
+	*out_depth = depth;
+	*out_with_depth = with_depth;
+	return true;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+lazy_create_render_pass2(VkDevice device,
+                         const VkRenderPassCreateInfo2 *info,
+                         const VkAllocationCallbacks *allocator,
+                         VkRenderPass *pass)
+{
+	VkResult result = lazy.create_render_pass2(device, info, allocator, pass);
+	uint32_t depth = 0, with_depth = 0;
+	if (result != VK_SUCCESS || !lazy_depth_attachment(info, &depth, &with_depth)) {
+		return result;
+	}
+	VkAttachmentDescription2 attachments[MAX_LAZY_ATTACHMENTS];
+	memcpy(attachments, info->pAttachments, info->attachmentCount * sizeof(attachments[0]));
+	attachments[depth].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	VkRenderPassCreateInfo2 other = *info;
+	other.pAttachments = attachments;
+	VkRenderPass used = VK_NULL_HANDLE;
+	if (lazy.create_render_pass2(device, &other, allocator, &used) != VK_SUCCESS) {
+		return result;
+	}
+	pthread_mutex_lock(&lock);
+	struct lazy_pass *slot = lazy_find_pass(VK_NULL_HANDLE);
+	if (slot != NULL) {
+		*slot = (struct lazy_pass){.asked = *pass, .used = used, .depth = depth, .with_depth = with_depth};
+	}
+	pthread_mutex_unlock(&lock);
+	if (slot == NULL) {
+		lazy.destroy_render_pass(device, used, allocator);
+	}
+	return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_destroy_render_pass(VkDevice device, VkRenderPass pass, const VkAllocationCallbacks *allocator)
+{
+	VkRenderPass used = VK_NULL_HANDLE;
+	pthread_mutex_lock(&lock);
+	struct lazy_pass *found = pass != VK_NULL_HANDLE ? lazy_find_pass(pass) : NULL;
+	if (found != NULL) {
+		used = found->used;
+		memset(found, 0, sizeof(*found));
+	}
+	pthread_mutex_unlock(&lock);
+	if (used != VK_NULL_HANDLE) {
+		lazy.destroy_render_pass(device, used, allocator);
+	}
+	lazy.destroy_render_pass(device, pass, allocator);
+}
+
+/*!
+ * Whether a pipeline can be known to leave depth alone. Its depth state counts only where it is
+ * sure to be a valid pointer: for a subpass, of a pass known here, that has the depth attachment.
+ * Every other pipeline counts as one that uses depth.
+ */
+static bool
+lazy_plain_pipeline(const VkGraphicsPipelineCreateInfo *info)
+{
+	const struct lazy_pass *pass = info->renderPass != VK_NULL_HANDLE ? lazy_find_pass(info->renderPass) : NULL;
+	if (pass == NULL || info->subpass >= 32) {
+		return false;
+	}
+	// A pipeline library's parts carry their state elsewhere.
+	for (const VkBaseInStructure *next = info->pNext; next != NULL; next = next->pNext) {
+		if (next->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR ||
+		    next->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT) {
+			return false;
+		}
+	}
+	if ((pass->with_depth >> info->subpass & 1) == 0) {
+		return true; // It can only draw in a subpass without the attachment.
+	}
+	for (uint32_t i = 0; info->pDynamicState != NULL && i < info->pDynamicState->dynamicStateCount; i++) {
+		VkDynamicState state = info->pDynamicState->pDynamicStates[i];
+		if (state == VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE || state == VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE ||
+		    state == VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE || state == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE) {
+			return false;
+		}
+	}
+	if (info->pRasterizationState != NULL && info->pRasterizationState->rasterizerDiscardEnable) {
+		return true;
+	}
+	const VkPipelineDepthStencilStateCreateInfo *depth = info->pDepthStencilState;
+	return depth != NULL && !depth->depthTestEnable && !depth->depthWriteEnable && !depth->depthBoundsTestEnable;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+lazy_create_graphics_pipelines(VkDevice device,
+                               VkPipelineCache cache,
+                               uint32_t count,
+                               const VkGraphicsPipelineCreateInfo *infos,
+                               const VkAllocationCallbacks *allocator,
+                               VkPipeline *pipelines)
+{
+	VkResult result = lazy.create_graphics_pipelines(device, cache, count, infos, allocator, pipelines);
+	pthread_mutex_lock(&lock);
+	for (uint32_t i = 0; i < count; i++) {
+		if (pipelines[i] == VK_NULL_HANDLE || !lazy_plain_pipeline(&infos[i])) {
+			continue;
+		}
+		for (int k = 0; k < MAX_PLAIN_PIPELINES; k++) {
+			if (lazy.plain[k] == VK_NULL_HANDLE) {
+				lazy.plain[k] = pipelines[i];
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_destroy_pipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
+{
+	pthread_mutex_lock(&lock);
+	for (int k = 0; k < MAX_PLAIN_PIPELINES && pipeline != VK_NULL_HANDLE; k++) {
+		if (lazy.plain[k] == pipeline) {
+			lazy.plain[k] = VK_NULL_HANDLE;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	lazy.destroy_pipeline(device, pipeline, allocator);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+lazy_create_framebuffer(VkDevice device,
+                        const VkFramebufferCreateInfo *info,
+                        const VkAllocationCallbacks *allocator,
+                        VkFramebuffer *framebuffer)
+{
+	VkResult result = lazy.create_framebuffer(device, info, allocator, framebuffer);
+	if (result != VK_SUCCESS || info->layers == 1) {
+		return result;
+	}
+	pthread_mutex_lock(&lock);
+	bool kept = false;
+	for (int k = 0; k < MAX_LAYERED && !kept; k++) {
+		if (lazy.layered[k] == VK_NULL_HANDLE) {
+			lazy.layered[k] = *framebuffer;
+			kept = true;
+		}
+	}
+	lazy.layered_unknown = lazy.layered_unknown || !kept;
+	pthread_mutex_unlock(&lock);
+	return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_destroy_framebuffer(VkDevice device, VkFramebuffer framebuffer, const VkAllocationCallbacks *allocator)
+{
+	pthread_mutex_lock(&lock);
+	for (int k = 0; k < MAX_LAYERED && framebuffer != VK_NULL_HANDLE; k++) {
+		if (lazy.layered[k] == framebuffer) {
+			lazy.layered[k] = VK_NULL_HANDLE;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	lazy.destroy_framebuffer(device, framebuffer, allocator);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+lazy_begin_command_buffer(VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info)
+{
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	if (r == NULL) {
+		r = lazy_find_recording(VK_NULL_HANDLE);
+	}
+	// A buffer that was reset instead of ended still holds its slot: take one that owes no clear.
+	for (int i = 0; r == NULL && i < MAX_RECORDINGS; i++) {
+		if (!lazy.recordings[i].in_pass) {
+			r = &lazy.recordings[i];
+		}
+	}
+	if (r != NULL) {
+		*r = (struct recording){.buffer = buffer};
+	}
+	pthread_mutex_unlock(&lock);
+	return lazy.begin_command_buffer(buffer, info);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+lazy_end_command_buffer(VkCommandBuffer buffer)
+{
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	if (r != NULL) {
+		memset(r, 0, sizeof(*r));
+	}
+	pthread_mutex_unlock(&lock);
+	return lazy.end_command_buffer(buffer);
+}
+
+//! The clear this pass was begun without, once a pipeline that may use depth is bound where the attachment is.
+static void
+lazy_clear_if_used(VkCommandBuffer buffer)
+{
+	VkClearAttachment attachment = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT};
+	VkClearRect rect = {.baseArrayLayer = 0, .layerCount = 1};
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	bool clear = r != NULL && r->in_pass && r->depth_pipeline && r->subpass < 32 && (r->with_depth >> r->subpass & 1) != 0;
+	if (clear) {
+		attachment.clearValue = r->value;
+		rect.rect = r->area;
+		r->in_pass = false;
+	}
+	pthread_mutex_unlock(&lock);
+	if (clear) {
+		lazy.clear_attachments(buffer, 1, &attachment, 1, &rect);
+	}
+}
+
+/*!
+ * The render pass to begin with: the one without the depth clear where the clear can follow later,
+ * which then is owed (in_pass).
+ */
+static VkRenderPass
+lazy_begin(VkCommandBuffer buffer, const VkRenderPassBeginInfo *info, VkSubpassContents contents)
+{
+	VkRenderPass pass = info->renderPass;
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	const struct lazy_pass *found = info->renderPass != VK_NULL_HANDLE ? lazy_find_pass(info->renderPass) : NULL;
+	bool layered = lazy.layered_unknown;
+	for (int k = 0; k < MAX_LAYERED && !layered; k++) {
+		layered = lazy.layered[k] == info->framebuffer;
+	}
+	if (r != NULL) {
+		r->in_pass = false;
+	}
+	if (r != NULL && found != NULL && !lazy.off && !layered && info->pNext == NULL &&
+	    contents == VK_SUBPASS_CONTENTS_INLINE && info->clearValueCount > found->depth) {
+		r->in_pass = true;
+		r->with_depth = found->with_depth;
+		r->subpass = 0;
+		r->value = info->pClearValues[found->depth];
+		r->area = info->renderArea;
+		pass = found->used;
+	}
+	pthread_mutex_unlock(&lock);
+	return pass;
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_begin_render_pass(VkCommandBuffer buffer, const VkRenderPassBeginInfo *info, VkSubpassContents contents)
+{
+	VkRenderPassBeginInfo other = *info;
+	other.renderPass = lazy_begin(buffer, info, contents);
+	lazy.begin_render_pass(buffer, &other, contents);
+	lazy_clear_if_used(buffer);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_begin_render_pass2(VkCommandBuffer buffer, const VkRenderPassBeginInfo *info, const VkSubpassBeginInfo *subpass)
+{
+	VkRenderPassBeginInfo other = *info;
+	other.renderPass = lazy_begin(buffer, info, subpass->contents);
+	lazy.begin_render_pass2(buffer, &other, subpass);
+	lazy_clear_if_used(buffer);
+}
+
+/*!
+ * A subpass whose commands come from secondary command buffers takes no clear from here. If the
+ * owed clear's attachment is in this subpass it goes in now; if it only comes with the next one
+ * it cannot be given any more: that one pass keeps its depth buffer as it was, and no later pass
+ * begins without its clear.
+ */
+static void
+lazy_next(VkCommandBuffer buffer, VkSubpassContents contents, bool before)
+{
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	if (r != NULL && r->in_pass) {
+		if (before && contents != VK_SUBPASS_CONTENTS_INLINE) {
+			r->depth_pipeline = true;
+			lazy.off = lazy.off || r->subpass >= 31 || (r->with_depth >> r->subpass & 1) == 0;
+		} else if (!before) {
+			r->subpass++;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	if (before || contents == VK_SUBPASS_CONTENTS_INLINE) {
+		lazy_clear_if_used(buffer);
+	}
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_next_subpass(VkCommandBuffer buffer, VkSubpassContents contents)
+{
+	lazy_next(buffer, contents, true);
+	lazy.next_subpass(buffer, contents);
+	lazy_next(buffer, contents, false);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_next_subpass2(VkCommandBuffer buffer, const VkSubpassBeginInfo *begin, const VkSubpassEndInfo *end)
+{
+	lazy_next(buffer, begin->contents, true);
+	lazy.next_subpass2(buffer, begin, end);
+	lazy_next(buffer, begin->contents, false);
+}
+
+static void
+lazy_end(VkCommandBuffer buffer)
+{
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	if (r != NULL) {
+		r->in_pass = false;
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_end_render_pass(VkCommandBuffer buffer)
+{
+	lazy_end(buffer);
+	lazy.end_render_pass(buffer);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_end_render_pass2(VkCommandBuffer buffer, const VkSubpassEndInfo *end)
+{
+	lazy_end(buffer);
+	lazy.end_render_pass2(buffer, end);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+lazy_bind_pipeline(VkCommandBuffer buffer, VkPipelineBindPoint point, VkPipeline pipeline)
+{
+	if (point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+		pthread_mutex_lock(&lock);
+		struct recording *r = lazy_find_recording(buffer);
+		bool plain = false;
+		for (int k = 0; k < MAX_PLAIN_PIPELINES && !plain; k++) {
+			plain = lazy.plain[k] == pipeline;
+		}
+		if (r != NULL) {
+			r->depth_pipeline = !plain;
+		}
+		pthread_mutex_unlock(&lock);
+		lazy_clear_if_used(buffer);
+	}
+	lazy.bind_pipeline(buffer, point, pipeline);
+}
+
+//! What the secondary command buffers draw with is not seen here: they may use depth.
+static VKAPI_ATTR void VKAPI_CALL
+lazy_execute_commands(VkCommandBuffer buffer, uint32_t count, const VkCommandBuffer *buffers)
+{
+	pthread_mutex_lock(&lock);
+	struct recording *r = lazy_find_recording(buffer);
+	if (r != NULL) {
+		r->depth_pipeline = true;
+	}
+	pthread_mutex_unlock(&lock);
+	lazy_clear_if_used(buffer);
+	lazy.execute_commands(buffer, count, buffers);
+}
+
+static PFN_vkVoidFunction
+lazy_next_or(PFN_vkGetDeviceProcAddr next, VkDevice device, const char *name, const char *other)
+{
+	PFN_vkVoidFunction function = next(device, name);
+	return function != NULL || other == NULL ? function : next(device, other);
+}
+
+//! The first device of a compositor that asks for it; every entry point or none.
+static void
+lazy_start(VkDevice device, PFN_vkGetDeviceProcAddr next)
+{
+	if (!lazy_wanted() || lazy.device != VK_NULL_HANDLE) {
+		return;
+	}
+	memset(&lazy, 0, sizeof(lazy));
+#define NEXT(field, type, name, other) lazy.field = (type)lazy_next_or(next, device, name, other)
+	NEXT(create_render_pass2, PFN_vkCreateRenderPass2, "vkCreateRenderPass2", "vkCreateRenderPass2KHR");
+	NEXT(destroy_render_pass, PFN_vkDestroyRenderPass, "vkDestroyRenderPass", NULL);
+	NEXT(create_graphics_pipelines, PFN_vkCreateGraphicsPipelines, "vkCreateGraphicsPipelines", NULL);
+	NEXT(destroy_pipeline, PFN_vkDestroyPipeline, "vkDestroyPipeline", NULL);
+	NEXT(create_framebuffer, PFN_vkCreateFramebuffer, "vkCreateFramebuffer", NULL);
+	NEXT(destroy_framebuffer, PFN_vkDestroyFramebuffer, "vkDestroyFramebuffer", NULL);
+	NEXT(begin_command_buffer, PFN_vkBeginCommandBuffer, "vkBeginCommandBuffer", NULL);
+	NEXT(end_command_buffer, PFN_vkEndCommandBuffer, "vkEndCommandBuffer", NULL);
+	NEXT(begin_render_pass, PFN_vkCmdBeginRenderPass, "vkCmdBeginRenderPass", NULL);
+	NEXT(begin_render_pass2, PFN_vkCmdBeginRenderPass2, "vkCmdBeginRenderPass2", "vkCmdBeginRenderPass2KHR");
+	NEXT(next_subpass, PFN_vkCmdNextSubpass, "vkCmdNextSubpass", NULL);
+	NEXT(next_subpass2, PFN_vkCmdNextSubpass2, "vkCmdNextSubpass2", "vkCmdNextSubpass2KHR");
+	NEXT(end_render_pass, PFN_vkCmdEndRenderPass, "vkCmdEndRenderPass", NULL);
+	NEXT(end_render_pass2, PFN_vkCmdEndRenderPass2, "vkCmdEndRenderPass2", "vkCmdEndRenderPass2KHR");
+	NEXT(bind_pipeline, PFN_vkCmdBindPipeline, "vkCmdBindPipeline", NULL);
+	NEXT(execute_commands, PFN_vkCmdExecuteCommands, "vkCmdExecuteCommands", NULL);
+	NEXT(clear_attachments, PFN_vkCmdClearAttachments, "vkCmdClearAttachments", NULL);
+#undef NEXT
+	// Passes made by vkCreateRenderPass are not known here and begin as asked, through either begin.
+	if (lazy.create_render_pass2 != NULL && lazy.begin_render_pass2 != NULL && lazy.next_subpass2 != NULL &&
+	    lazy.end_render_pass2 != NULL) {
+		lazy.device = device;
+	}
+}
+
+static PFN_vkVoidFunction
+lazy_function(VkDevice device, const char *name)
+{
+	static const struct
+	{
+		const char *name;
+		PFN_vkVoidFunction function;
+	} functions[] = {
+	    {"vkCreateRenderPass2", (PFN_vkVoidFunction)lazy_create_render_pass2},
+	    {"vkCreateRenderPass2KHR", (PFN_vkVoidFunction)lazy_create_render_pass2},
+	    {"vkDestroyRenderPass", (PFN_vkVoidFunction)lazy_destroy_render_pass},
+	    {"vkCreateGraphicsPipelines", (PFN_vkVoidFunction)lazy_create_graphics_pipelines},
+	    {"vkDestroyPipeline", (PFN_vkVoidFunction)lazy_destroy_pipeline},
+	    {"vkCreateFramebuffer", (PFN_vkVoidFunction)lazy_create_framebuffer},
+	    {"vkDestroyFramebuffer", (PFN_vkVoidFunction)lazy_destroy_framebuffer},
+	    {"vkBeginCommandBuffer", (PFN_vkVoidFunction)lazy_begin_command_buffer},
+	    {"vkEndCommandBuffer", (PFN_vkVoidFunction)lazy_end_command_buffer},
+	    {"vkCmdBeginRenderPass", (PFN_vkVoidFunction)lazy_begin_render_pass},
+	    {"vkCmdBeginRenderPass2", (PFN_vkVoidFunction)lazy_begin_render_pass2},
+	    {"vkCmdBeginRenderPass2KHR", (PFN_vkVoidFunction)lazy_begin_render_pass2},
+	    {"vkCmdNextSubpass", (PFN_vkVoidFunction)lazy_next_subpass},
+	    {"vkCmdNextSubpass2", (PFN_vkVoidFunction)lazy_next_subpass2},
+	    {"vkCmdNextSubpass2KHR", (PFN_vkVoidFunction)lazy_next_subpass2},
+	    {"vkCmdEndRenderPass", (PFN_vkVoidFunction)lazy_end_render_pass},
+	    {"vkCmdEndRenderPass2", (PFN_vkVoidFunction)lazy_end_render_pass2},
+	    {"vkCmdEndRenderPass2KHR", (PFN_vkVoidFunction)lazy_end_render_pass2},
+	    {"vkCmdBindPipeline", (PFN_vkVoidFunction)lazy_bind_pipeline},
+	    {"vkCmdExecuteCommands", (PFN_vkVoidFunction)lazy_execute_commands},
+	};
+	pthread_mutex_lock(&lock);
+	bool ours = device != VK_NULL_HANDLE && lazy.device == device;
+	pthread_mutex_unlock(&lock);
+	for (size_t i = 0; ours && i < sizeof(functions) / sizeof(functions[0]); i++) {
+		if (strcmp(name, functions[i].name) == 0) {
+			return functions[i].function;
+		}
+	}
+	return NULL;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL
 create_instance(const VkInstanceCreateInfo *create_info, const VkAllocationCallbacks *allocator, VkInstance *instance)
 {
@@ -350,6 +949,7 @@ create_device(VkPhysicalDevice physical_device,
 		d->next_wait_for_present2 = (PFN_vkWaitForPresent2KHR)next_device(*device, "vkWaitForPresent2KHR");
 		d->next_get_counter = (PFN_vkGetSwapchainCounterEXT)next_device(*device, "vkGetSwapchainCounterEXT");
 	}
+	lazy_start(*device, next_device);
 	pthread_mutex_unlock(&lock);
 	return VK_SUCCESS;
 }
@@ -366,6 +966,9 @@ destroy_device(VkDevice device, const VkAllocationCallbacks *allocator)
 			lead_publish(false);
 		}
 		memset(d, 0, sizeof(*d));
+	}
+	if (device != VK_NULL_HANDLE && lazy.device == device) {
+		memset(&lazy, 0, sizeof(lazy));
 	}
 	pthread_mutex_unlock(&lock);
 	if (next != NULL) {
@@ -413,6 +1016,10 @@ get_device_proc_addr(VkDevice device, const char *name)
 	bool has_wait2 = d != NULL && d->next_wait_for_present2 != NULL;
 	bool has_counter = d != NULL && d->next_get_counter != NULL;
 	pthread_mutex_unlock(&lock);
+	PFN_vkVoidFunction lazy_ours = lazy_function(device, name);
+	if (lazy_ours != NULL && next != NULL && next(device, name) != NULL) {
+		return lazy_ours;
+	}
 	if (strcmp(name, "vkCreateSwapchainKHR") == 0 && has_swapchain) {
 		return (PFN_vkVoidFunction)create_swapchain;
 	}
