@@ -6,7 +6,7 @@
 # build puts into the user's home and SteamVR's remapping. The preset enables the session; the tests run in
 # the build.
 pkgname=pico4-session
-pkgver=2026.12.6
+pkgver=2026.12.7
 pkgrel=1
 pkgdesc="PICO 4 session: Valve's VR session started without a display manager, with SteamVR and Steam set up for the PICO 4"
 arch=(any)
@@ -103,7 +103,7 @@ sha256sums=('6dd8cda751033318aca350f3dbbed8a29860431777488b4acc042e8f1b9572b3'
             'bb98e4cdcb830378eac146680f815de362097e217da8a474c682606e694aed98'
             '5a154fdb20619c372a353ab650aa7a55048a31860590c823a33f55ea01f7242b'
             '93975c1d0aadb1c988c8b85c15ec7b3df3e4319f232058ab12b1fe0409aab945'
-            '5d9ff1a34c566235fc9096add9df814e45f7fcc04f21595bbdeec5d6176119f4'
+            '03c8f08730481b681f8a0fc8943a6c7507f47bc5cce09bb2a9ec334a570b5e7d'
             '7b6ddf3bab19be7597adb3d50c478b5ee0b86b34fbef504fedf5a0c4d9902c01'
             '22d7e8477290bb517fe38e99525e86333d64fe59fe2e867f042d0bc7a349e35b'
             '6d82af321ff0d4987f0c8e58f02b8d0bce90904b9e53c6d7321d478bfeac805f'
