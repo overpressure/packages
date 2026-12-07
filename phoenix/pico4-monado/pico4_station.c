@@ -38,6 +38,10 @@
 #define NOTIFY_CONNECT 0x02  //!< A5 02: a controller connected (repeated a few times).
 #define NOTIFY_DISCONNECT 0x03 //!< A5 03: a controller disconnected.
 #define NOTIFY_ANNOUNCE 0x06 //!< A5 06: the station announces itself after power-on.
+#define NOTIFY_STILL 0x0A    //!< A5 0A: a controller entered (byte 3 0) or left (1) still mode.
+#define STILL_COUNT 0x00     //!< Still command ops: count towards still mode, stop counting.
+#define STILL_STOP 0x01
+#define STILL_REPLY_OK 0x01  //!< Byte 4 of the station's answer to a still command.
 #define CONNECT_OK 0x01      //!< Status (byte 9, low four bits) of a valid connection.
 #define CALIBRATION_NOT_READY 0xFF
 #define CALIBRATION_ERROR 0xEE
@@ -86,6 +90,14 @@ struct pico4_station
 	unsigned para_index;
 	//! Connection state per hand (index hand - 1).
 	struct pico4_station_controller controllers[2];
+	/*!
+	 * Still mode per hand, as the stock service keeps it: the state (0 not still, 1 counting,
+	 * 2 in still mode) and whether still mode is wanted (counting or in it), which holds the
+	 * motor. A connect clears both.
+	 */
+	int still_state[2];
+	bool still_wanted[2];
+	int still_reply; //!< Byte 4 of the last answer to a still command, -1 none yet.
 	//! The last calibration reply: target, echoed index, data.
 	int calib_target, calib_index;
 	uint8_t calib_data[PICO4_STATION_CALIBRATION_CHUNK];
@@ -117,6 +129,10 @@ allowed(uint8_t cmd, const uint8_t *p, size_t n)
 	case PICO4_STATION_CMD_ACK: return n == 2;
 	case PICO4_STATION_CMD_CAMERA_FPS: return n == 3 && (p[0] == 1 || p[0] == 2) && p[2] == 1;
 	case PICO4_STATION_CMD_SLOW_ADV: return n == 2 && p[0] == 0 && p[1] == 0; // the controllers; never the trackers
+	case PICO4_STATION_CMD_STILL: // count or stop for one controller with the stock count; never query or exit
+		return n == 5 && (p[0] == PICO4_STATION_HAND_LEFT || p[0] == PICO4_STATION_HAND_RIGHT) &&
+		       (p[1] == STILL_COUNT || p[1] == STILL_STOP) && p[2] == (PICO4_STATION_STILL_AFTER_S & 0xff) &&
+		       p[3] == (PICO4_STATION_STILL_AFTER_S >> 8) && p[4] == 0;
 	case PICO4_STATION_PAIR:
 	case PICO4_STATION_UNPAIR:
 	case PICO4_STATION_PAIR_STOP: // one controller's mask; never a tracker's bits or a radio address
@@ -230,6 +246,15 @@ pico4_station_pairing_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station
 	return pico4_station_frame(out, (uint8_t)op, mask, sizeof(mask));
 }
 
+bool
+pico4_station_still_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station_hand hand, bool count)
+{
+	// The last byte, the level that ends still mode, stays 0 as the stock service leaves it.
+	const uint8_t p[5] = {(uint8_t)hand, count ? STILL_COUNT : STILL_STOP, PICO4_STATION_STILL_AFTER_S & 0xff,
+	                      PICO4_STATION_STILL_AFTER_S >> 8, 0};
+	return pico4_station_frame(out, PICO4_STATION_CMD_STILL, p, sizeof(p));
+}
+
 //! Bytes [from, to) as a string up to the first NUL, printable ASCII only.
 static void
 copy_text(char *out, size_t size, const uint8_t *f, int from, int to)
@@ -261,6 +286,7 @@ pico4_station_parse_connection(const uint8_t f[PICO4_STATION_FRAME],
 	info->connected = true;
 	copy_text(info->software, sizeof(info->software), f, 3, 9);
 	copy_text(info->serial, sizeof(info->serial), f, 13, 13 + PICO4_STATION_SERIAL_LEN);
+	info->still_support = (f[12] & 0x06) == 0x06;
 	return 1;
 }
 
@@ -399,6 +425,21 @@ read_one(struct pico4_station *st, int timeout_ms)
 	if (f[0] == HEADER_REPLY && f[1] == TARGET_STATION && f[2] == PICO4_STATION_CMD_SLOW_ADV) {
 		st->slow_adv_status = f[4] == 1 ? 1 : -1;
 	}
+	if (f[0] == HEADER_REPLY && f[1] == TARGET_STATION && f[2] == PICO4_STATION_CMD_STILL) {
+		st->still_reply = f[4];
+	}
+	if (f[0] == HEADER_NOTIFY && f[1] == NOTIFY_STILL &&
+	    (f[2] == PICO4_STATION_HAND_LEFT || f[2] == PICO4_STATION_HAND_RIGHT) && f[3] <= 1) {
+		// Entered: in still mode, and wanted. Left: neither, by the controller's own doing.
+		int i = f[2] - 1;
+		st->still_state[i] = f[3] == 0 ? 2 : 0;
+		st->still_wanted[i] = f[3] == 0;
+		if (f[3] == 0) {
+			st->controllers[i].still_entered++;
+		} else {
+			st->controllers[i].still_left++;
+		}
+	}
 	if (f[0] == HEADER_REPLY && f[1] == TARGET_STATION &&
 	    (f[2] == PICO4_STATION_PAIR || f[2] == PICO4_STATION_UNPAIR || f[2] == PICO4_STATION_PAIR_STOP)) {
 		st->pair_cmd = f[2];
@@ -422,7 +463,12 @@ read_one(struct pico4_station *st, int timeout_ms)
 				s->connects++;
 			}
 			info.connects = s->connects;
+			info.still_entered = s->still_entered;
+			info.still_left = s->still_left;
 			*s = info;
+			// Every connect starts out of still mode, as the stock service clears it.
+			st->still_state[hand - 1] = 0;
+			st->still_wanted[hand - 1] = false;
 		}
 	}
 	return 1;
@@ -682,7 +728,45 @@ pico4_station_motor(struct pico4_station *st, enum pico4_station_hand hand, unsi
 		return -EINVAL;
 	}
 	pthread_mutex_lock(&st->lock);
-	int r = send_frame(st, f);
+	// A controller counting towards still mode or in it does not vibrate, as on PICO OS.
+	int r = st->still_wanted[hand - 1] ? 0 : send_frame(st, f);
+	pthread_mutex_unlock(&st->lock);
+	return r;
+}
+
+int
+pico4_station_still(struct pico4_station *st, enum pico4_station_hand hand, bool count)
+{
+	uint8_t f[PICO4_STATION_FRAME];
+	if (!pico4_station_still_frame(f, hand, count)) {
+		return -EINVAL;
+	}
+	const int i = hand - 1;
+	pthread_mutex_lock(&st->lock);
+	// The stock service's checks, in its order.
+	int r = 0;
+	if (!st->controllers[i].connected) {
+		r = -ENOTCONN;
+	} else if (!st->controllers[i].still_support) {
+		r = -EOPNOTSUPP;
+	} else if (count && st->still_state[i] != 0) {
+		r = -EALREADY;
+	}
+	if (r == 0) {
+		st->still_wanted[i] = count;
+		st->still_reply = -1;
+		r = send_frame(st, f);
+		for (int64_t end = now_ms() + 100; r == 0 && st->still_reply < 0 && now_ms() < end;) {
+			int one = read_one(st, 10);
+			r = one < 0 ? one : 0;
+		}
+	}
+	if (r == 0) {
+		r = st->still_reply == STILL_REPLY_OK ? 0 : st->still_reply < 0 ? -ETIMEDOUT : -EIO;
+	}
+	if (r == 0) {
+		st->still_state[i] = count ? 1 : 0;
+	}
 	pthread_mutex_unlock(&st->lock);
 	return r;
 }

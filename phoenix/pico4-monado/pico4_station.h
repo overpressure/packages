@@ -17,7 +17,8 @@
  * (acknowledge, camera frame rate, camera init/stream/exposure), the
  * vibration frame to a controller (pico4_station_vibrate()), the read-only
  * calibration query (pico4_station_calibration_query()), the controller pairing
- * commands with one controller's mask (pico4_station_pairing_frame()) and the supply's switch; it
+ * commands with one controller's mask (pico4_station_pairing_frame()), the start
+ * and stop of one controller's still count (pico4_station_still_frame()) and the supply's switch; it
  * has no way to send firmware, bootloader or flash commands and never touches
  * the boot pin.
  *
@@ -48,6 +49,8 @@ enum pico4_station_cmd
 	PICO4_STATION_CMD_CAMERA = 0x04,     //!< Payload [op, ...]: 01 init, 02 stream.
 	PICO4_STATION_CMD_CAMERA_FPS = 0x19, //!< Answer to the power-on announcement.
 	PICO4_STATION_CMD_SLOW_ADV = 0x0D,   //!< Payload 00 00: the controllers advertise slowly.
+	//! Controller still mode: [hand, 00 count / 01 stop counting, u16 count PICO4_STATION_STILL_AFTER_S, 00].
+	PICO4_STATION_CMD_STILL = 0x26,
 	PICO4_STATION_CMD_ACK = 0xFA,        //!< Payload: the acknowledged frame's bytes 37..38.
 	//! To a controller only: [play, amplitude, u16 duration ms].
 	PICO4_STATION_CMD_MOTOR = 0x01,
@@ -152,6 +155,21 @@ enum pico4_station_pairing
 bool
 pico4_station_pairing_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station_pairing op, enum pico4_station_hand hand);
 
+/*!
+ * Controller still mode, as PICO OS's station service sends it: the station counts while a
+ * controller lies still and, at this count (seconds, most likely), puts it into still mode. The
+ * stock service always sends this count.
+ */
+#define PICO4_STATION_STILL_AFTER_S 180
+
+/*!
+ * Build a still-mode command for one controller into @p out: @p count true starts the count, false
+ * stops it (the controller moves). The query and the forced exit are never built. False, building
+ * nothing, for another hand.
+ */
+bool
+pico4_station_still_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station_hand hand, bool count);
+
 //! A controller's connection as the station reports it.
 struct pico4_station_controller
 {
@@ -160,15 +178,20 @@ struct pico4_station_controller
 	uint32_t connects;
 	char software[7];
 	char serial[PICO4_STATION_SERIAL_LEN + 1]; //!< Picks PICO OS's per-controller files.
+	//! The controller and the station both support still mode (the connect's byte 12).
+	bool still_support;
+	//! Still mode entered and left so far (A5 0A notifications: byte 2 the hand, byte 3 0 or 1).
+	uint32_t still_entered, still_left;
 };
 
 /*!
  * A controller's connect (A5 02) or disconnect (A5 03) notification: byte 2 is the hand. A connect
  * carries the software version in bytes 3-8, the status in byte 9 (low four bits: 1 connected,
- * 2 connected but invalid), the hardware in 10-11, the serial in 13-29 and the radio address in
- * 30-35, the layout of PICO OS's connect data (StationService::MCUCallBackDataProcess 0x6cc70).
- * Returns 1 for a valid connect (@p info filled: connected, software, serial), 0 for a
- * disconnect, -1 for anything else.
+ * 2 connected but invalid), the hardware in 10-11, still mode in byte 12 (bit 1 the controller
+ * supports it, bit 2 the station too), the serial in 13-29 and the radio address in 30-35, the
+ * layout of PICO OS's connect data (StationService::MCUCallBackDataProcess 0x6cc70).
+ * Returns 1 for a valid connect (@p info filled: connected, software, serial, still_support), 0
+ * for a disconnect, -1 for anything else.
  */
 int
 pico4_station_parse_connection(const uint8_t f[PICO4_STATION_FRAME],
@@ -297,10 +320,22 @@ pico4_station_camera_stop(struct pico4_station *st);
 /*!
  * Vibrate a controller at @p level (0-255, 0 stops) for @p duration_ms with PICO OS's default
  * strength: one plain motor frame, as PICO OS sends per request. The controller ends the
- * vibration itself; the station answers nothing.
+ * vibration itself; the station answers nothing. Nothing is sent while the controller's still
+ * count runs or it is in still mode, as the stock service refuses it then.
  */
 int
 pico4_station_motor(struct pico4_station *st, enum pico4_station_hand hand, unsigned level, unsigned duration_ms);
+
+/*!
+ * Controller still mode, as PICO OS's tracking service drives it: @p count true asks the station
+ * to count while the controller lies still (into still mode after PICO4_STATION_STILL_AFTER_S),
+ * false stops the count because it moves. The controller leaves still mode by itself, which the
+ * station reports (pico4_station_controller's still_left). Waits up to 100 ms for the answer.
+ * Returns 0, -ENOTCONN (not connected), -EOPNOTSUPP (no still mode), -EALREADY (counting or in
+ * still mode already), -EIO (refused), -ETIMEDOUT, or another negative errno.
+ */
+int
+pico4_station_still(struct pico4_station *st, enum pico4_station_hand hand, bool count);
 
 //! A controller's connection state from the notifications read so far.
 void

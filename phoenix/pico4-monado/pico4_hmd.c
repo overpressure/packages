@@ -18,6 +18,8 @@
  * controllers' packets arrive through the same sensor service (the "ble_mcu"
  * sensor) and go to the two controller devices (pico4_controller.c). When the
  * system sleeps, the cameras stop and the station sleeps with it, as on PICO OS.
+ * A controller that lies still goes into the station's still mode after a
+ * while and wakes when it moves (handle_still), which saves its battery.
  *
  * @ingroup drv_pico4
  */
@@ -157,6 +159,18 @@ struct pico4_hmd
 	struct os_thread_helper station_oth;
 	//! Pairing while the session runs (pico4-station, the onboarding): served by the station thread.
 	struct pico4_station_control *station_control;
+	/*!
+	 * Still mode per controller (handle_still), as PICO OS's tracking service counts: the state
+	 * (-1 not started, 0 count asked for, 1 moving, 2 in still mode), the connection it belongs to,
+	 * the station's still events seen, and when a controller that left still mode loads its unit
+	 * data again (0: not due).
+	 */
+	struct
+	{
+		int state;
+		uint32_t connects, entered, left;
+		int64_t reload_ns;
+	} still_mode[2];
 	//! The station sleeps with the system (system_sleep_thread); its thread leaves it alone meanwhile.
 	bool station_asleep;
 	struct os_thread_helper sleep_oth;
@@ -744,7 +758,8 @@ handle_connections(struct pico4_hmd *h)
 		if (c.connected != h->controller_connected[i]) {
 			h->controller_connected[i] = c.connected;
 			if (c.connected) {
-				P4_INFO(h, "Controller %s connected (software %s)", name, c.software);
+				P4_INFO(h, "Controller %s connected (software %s, still mode %s)", name, c.software,
+				        c.still_support ? "supported" : "not supported");
 			} else {
 				P4_INFO(h, "Controller %s disconnected", name);
 			}
@@ -761,6 +776,66 @@ handle_connections(struct pico4_hmd *h)
 		}
 		pico4_ctrack_set_unit(ctrack, i == 0 ? PICO4_BLEMCU_LEFT : PICO4_BLEMCU_RIGHT,
 		                      r < 0 ? NULL : (const uint8_t(*)[32])chunks, c.serial);
+	}
+}
+
+/*!
+ * Controller still mode, as PICO OS's tracking service drives it for each controller that supports
+ * it. Once the tracker reports the controller still (its gyro quiet for about 2 s), the station
+ * counts; still at the end of its count (PICO4_STATION_STILL_AFTER_S), the controller goes into still
+ * mode, and from there it wakes by itself. A move before that stops the count. 3 s after a controller
+ * left still mode, its tracking starts from its unit data again, as on a connect.
+ */
+static void
+handle_still(struct pico4_hmd *h)
+{
+	struct pico4_ctrack *ctrack = __atomic_load_n(&h->ctrack, __ATOMIC_ACQUIRE);
+	int64_t now = (int64_t)os_monotonic_get_ns();
+	for (int i = 0; i < 2; i++) {
+		const enum pico4_station_hand hand = i == 0 ? PICO4_STATION_HAND_LEFT : PICO4_STATION_HAND_RIGHT;
+		const char *name = i == 0 ? "left" : "right";
+		struct pico4_station_controller c;
+		pico4_station_get_controller(h->station, hand, &c);
+		if (!c.connected || c.connects != h->still_mode[i].connects) { // each connection starts over
+			h->still_mode[i].state = -1;
+			h->still_mode[i].connects = c.connects;
+			h->still_mode[i].entered = c.still_entered;
+			h->still_mode[i].left = c.still_left;
+			h->still_mode[i].reload_ns = 0;
+			if (!c.connected) {
+				continue;
+			}
+		}
+		if (c.still_entered != h->still_mode[i].entered) {
+			h->still_mode[i].entered = c.still_entered;
+			h->still_mode[i].state = 2;
+			P4_INFO(h, "Controller %s: still mode", name);
+		}
+		if (c.still_left != h->still_mode[i].left) {
+			h->still_mode[i].left = c.still_left;
+			h->still_mode[i].reload_ns = now + 3 * (int64_t)U_TIME_1S_IN_NS;
+			P4_INFO(h, "Controller %s: out of still mode", name);
+		}
+		if (h->still_mode[i].reload_ns != 0 && now >= h->still_mode[i].reload_ns) {
+			h->still_mode[i].reload_ns = 0;
+			h->unit_connects[i] = c.connects - 1; // handle_connections loads it again
+		}
+		if (!c.still_support || ctrack == NULL) {
+			continue;
+		}
+		// The stock rule: moving while counting or in still mode stops the count; lying still while
+		// not counting (yet) starts it; everything else changes nothing.
+		bool moving = !pico4_ctrack_still(ctrack, i == 0 ? PICO4_BLEMCU_LEFT : PICO4_BLEMCU_RIGHT);
+		int state = h->still_mode[i].state;
+		if (moving == (state == 0 || state == 2)) {
+			int r = pico4_station_still(h->station, hand, !moving);
+			h->still_mode[i].state = moving ? 1 : 0;
+			if (r < 0 && r != -EALREADY) {
+				P4_WARN(h, "Controller %s: still count %s: %s", name, moving ? "stop" : "start", strerror(-r));
+			} else {
+				P4_DEBUG(h, "Controller %s: still count %s", name, moving ? "stopped" : "started");
+			}
+		}
 	}
 }
 
@@ -783,6 +858,7 @@ station_thread(void *ptr)
 			os_nanosleep(U_TIME_1MS_IN_NS * 100);
 		}
 		handle_connections(h);
+		handle_still(h);
 		char line[128];
 		if (pico4_station_control_step(h->station_control, (int64_t)(os_monotonic_get_ns() / U_TIME_1MS_IN_NS), line,
 		                               sizeof(line)) > 0) {

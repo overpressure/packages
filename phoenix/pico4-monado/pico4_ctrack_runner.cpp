@@ -106,6 +106,13 @@ Runner::pose_at(Hand hand, int64_t t_ns) const
 	return predict_output(o, t_ns);
 }
 
+OutputStatus
+Runner::status(Hand hand) const
+{
+	std::lock_guard<std::mutex> g(lock_);
+	return out_[hand].status;
+}
+
 Runner::Stats
 Runner::stats() const
 {

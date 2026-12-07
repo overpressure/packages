@@ -78,6 +78,10 @@ public:
 	OutputPose
 	pose_at(Hand hand, int64_t t_ns) const;
 
+	//! The status of a hand's published pose (kFallback before it has one).
+	OutputStatus
+	status(Hand hand) const;
+
 	Stats
 	stats() const;
 
