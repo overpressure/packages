@@ -941,6 +941,7 @@ main(int argc, char **argv)
 	size_t pair_told = 0; //!< the pairing's answers taken so far
 	float scroll_x = 0, scroll_y = 0; //!< the thumbstick's scrolling, short of a step
 	bool scroll_seen = false;
+	double slept = slept_s(); //!< the system's sleep so far: a rise is a wake
 	// The client's texts follow its first start (it unpacks itself), and the language a page set.
 	std::string texts_language = texts.language;
 	bool texts_steam = texts.steam_found;
@@ -1241,6 +1242,12 @@ main(int argc, char **argv)
 
 	while (running && !g_stop) {
 		const double now = now_s();
+		if (const double sl = slept_s(); sl > slept + kWokeS) {
+			// Woken up: the driver powered the controllers' radio off for the sleep, and they reconnect
+			// by themselves; a listening started meanwhile would turn the returning one away.
+			next_pair_try = std::max(next_pair_try, now + PICO4_PAIRING_WAIT_S);
+			slept = sl;
+		}
 		vr::VREvent_t e;
 		while (overlay->PollNextOverlayEvent(front, &e, sizeof(e))) {
 			const bool typing = u.active && (u.wifi == PICO4_WIFI_NAME || u.wifi == PICO4_WIFI_PASSWORD);

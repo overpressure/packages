@@ -39,12 +39,13 @@ enum pico4_settings_page
  * Whether the controllers' panel comes up in front of the wearer with the station listening
  * hands-free: no controller connected (as far as the driver said) and no pairing running, the
  * setup over (it pairs itself while it runs) and the controllers given @p wait_s since the start
- * to reconnect by themselves.
+ * or the last wake (@p since) to reconnect by themselves. A pairing started meanwhile would turn
+ * away the controller that reconnects.
  */
 static inline bool
-pico4_settings_rescue(bool setup_pending, bool known, bool left, bool right, int pairing, double since_start, double wait_s)
+pico4_settings_rescue(bool setup_pending, bool known, bool left, bool right, int pairing, double since, double wait_s)
 {
-	return !setup_pending && known && !left && !right && pairing == 0 && since_start >= wait_s;
+	return !setup_pending && known && !left && !right && pairing == 0 && since >= wait_s;
 }
 
 /*

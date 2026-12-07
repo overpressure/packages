@@ -1077,7 +1077,9 @@ main(int argc, char **argv)
 	Request status, pair;
 	bool front_shown = false;
 	bool setup_pending = true; //!< the first-run setup still to come or running: it pairs itself
-	const double started = now_s();
+	// The controllers' time to reconnect by themselves runs from the start and again from each wake:
+	// the driver powers their radio off while the system sleeps (pico4_hmd.c).
+	double reconnect_from = now_s(), slept = slept_s();
 	double next_read = 0, next_status = 0, next_registry = 0, both_since = 0;
 	bool tab_dirty = true, front_dirty = false, drawn = false, running = true;
 	bool status_fresh = false; //!< a status answered since the last pairing: the rescue waits for it
@@ -1160,6 +1162,10 @@ main(int argc, char **argv)
 
 	while (running && !g_stop) {
 		const double now = now_s();
+		if (const double sl = slept_s(); sl > slept + kWokeS) {
+			reconnect_from = now;
+			slept = sl;
+		}
 		vr::VREvent_t e;
 		while (overlay->PollNextOverlayEvent(tab, &e, sizeof(e))) {
 			const double x = mirror_x(e.data.mouse.x, PICO4_SETTINGS_W, texts.rtl());
@@ -1365,7 +1371,7 @@ main(int argc, char **argv)
 			tab_dirty = front_dirty = true;
 		}
 		// Hands-free pairing: nothing can point at a panel while no controller is there.
-		if (status_fresh && pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - started, PICO4_PAIRING_WAIT_S)) {
+		if (status_fresh && pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - reconnect_from, PICO4_PAIRING_WAIT_S)) {
 			show_front(true);
 			k.last_hands_free = pico4_pairing_hands_free(false, false, k.last_hands_free);
 			start_pairing(k.last_hands_free, true);

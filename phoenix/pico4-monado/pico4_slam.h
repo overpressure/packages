@@ -83,6 +83,15 @@ pico4_slam_fuses_imu(const struct pico4_slam *s);
 void
 pico4_slam_reset(struct pico4_slam *s);
 
+/*!
+ * The system's sleep, as PICO OS stops its tracking for it. @p asleep true: the camera capture
+ * closes and the station's camera sync goes off; this waits up to 2 s for it and returns whether
+ * it is done, so the station can go off after it. False: the capture opens again with the sync on;
+ * the station must be back (pico4_station_reset) first. Nothing without SLAM.
+ */
+bool
+pico4_slam_sleep(struct pico4_slam *s, bool asleep);
+
 void
 pico4_slam_destroy(struct pico4_slam **s);
 

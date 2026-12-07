@@ -542,6 +542,8 @@ pico4_station_sleep(struct pico4_station *st)
 	}
 	int status = st->slow_adv_status;
 	int r = power(st, 0);
+	// Offline until they connect again after the next power-on, as the stock service marks them.
+	st->controllers[0].connected = st->controllers[1].connected = false;
 	pthread_mutex_unlock(&st->lock);
 	return r < 0 ? r : status == 1 ? 0 : -ETIMEDOUT;
 }
