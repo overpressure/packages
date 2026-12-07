@@ -183,6 +183,46 @@ pico4_lens_fov(const struct pico4_lens *lens,
                double *out_up,
                double *out_down);
 
+//! PICO OS's stencil mesh: a ring of 24 vertices, and 32 triangles between it and the render target's edges.
+#define PICO4_LENS_MASK_RING 24
+#define PICO4_LENS_MASK_TRIANGLES 32
+//! The most vertices pico4_lens_mask writes (PICO4_LENS_MASK_HIDDEN).
+#define PICO4_LENS_MASK_MAX (3 * PICO4_LENS_MASK_TRIANGLES)
+
+//! What pico4_lens_mask writes.
+enum pico4_lens_mask_kind
+{
+	PICO4_LENS_MASK_HIDDEN = 0,  //!< Triangles over what the lens never shows: 32, three vertices each.
+	PICO4_LENS_MASK_VISIBLE = 1, //!< Triangles over the rest: 24 from the centre, three vertices each.
+	PICO4_LENS_MASK_OUTLINE = 2, //!< The border between them: the ring's 24 vertices, in order.
+};
+
+/*!
+ * The circle PICO OS's stencil mesh leaves of an eye's picture, as a tan-angle from the middle of
+ * the view, from the stock lens configuration (SDK_Lens_ConfigFile.txt, JSON text). PICO OS gives
+ * the radius (sdk_lens_stencilMeshRadius) in half-widths of the picture it renders, whose edges
+ * the eye's frustum gives (sdk_lens_leftFrustumLeft, Right, Top, Bottom at sdk_lens_leftFrustumNear):
+ * the tan-angle is the radius times right / near. False when the configuration lacks the radius or
+ * the left eye's frustum, or names a frustum that is not the same on all four sides (the circle would
+ * be an ellipse there, which no PICO 4 build ships); *out_tan is then as it was.
+ */
+bool
+pico4_lens_parse_stencil(const char *json_text, double *out_tan);
+
+/*!
+ * PICO OS's stencil mesh for a square render target, in its texture coordinates (0 to 1, u right,
+ * v down): what lies outside a circle of @p radius half-widths about the target's middle. The ring
+ * is 24 vertices on that circle, 15 degrees apart from the +u axis; the target's four corners and
+ * four edge midpoints are the outer vertices. Each corner carries a fan of four triangles to the
+ * five ring vertices within 30 degrees of its diagonal and one triangle to each neighbouring edge
+ * midpoint; each edge midpoint a fan of two to the three ring vertices within 15 degrees of it.
+ * Ring vertices beyond the target's edge (a radius above 1) are moved onto the edge. Writes @p kind
+ * to @p out_uv, which has room for PICO4_LENS_MASK_MAX vertices, and returns their number; 0 for a
+ * radius that is not positive or an unknown kind.
+ */
+int
+pico4_lens_mask(double radius, enum pico4_lens_mask_kind kind, float out_uv[][2]);
+
 #ifdef __cplusplus
 }
 #endif

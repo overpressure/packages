@@ -152,11 +152,84 @@ brightness_exchange(bool write_level, const uint8_t request[6], const uint8_t *r
 	close(slave);
 }
 
+// The stencil mesh part of the stock lens configuration: a radius and the left eye's frustum.
+static const char *stencil_config =
+    "{\"configData\": ["
+    "{\"keyName\": \"sdk_lens_stencilMeshRadius\", \"keyValue\": \"0.5\"},"
+    "{\"keyName\": \"sdk_lens_leftFrustumNear\", \"keyValue\": \"0.05\"},"
+    "{\"keyName\": \"sdk_lens_leftFrustumLeft\", \"keyValue\": \"-0.06\"},"
+    "{\"keyName\": \"sdk_lens_leftFrustumRight\", \"keyValue\": \"0.06\"},"
+    "{\"keyName\": \"sdk_lens_leftFrustumTop\", \"keyValue\": \"0.06\"},"
+    "{\"keyName\": \"sdk_lens_leftFrustumBottom\", \"keyValue\": \"%s\"}]}";
+
+//! Twice the area of triangle a, b, c.
+static double
+twice_area(const float a[2], const float b[2], const float c[2])
+{
+	return fabs((double)(b[0] - a[0]) * (c[1] - a[1]) - (double)(c[0] - a[0]) * (b[1] - a[1]));
+}
+
+static void
+test_mask(void)
+{
+	char text[1024];
+	double t = -1;
+	snprintf(text, sizeof(text), stencil_config, "-0.06");
+	EXPECT(pico4_lens_parse_stencil(text, &t) && NEAR(t, 0.5 * 0.06 / 0.05));
+	// A frustum that differs between its sides, a configuration without the entries: no circle.
+	snprintf(text, sizeof(text), stencil_config, "-0.05");
+	t = -1;
+	EXPECT(!pico4_lens_parse_stencil(text, &t) && NEAR(t, -1));
+	EXPECT(!pico4_lens_parse_stencil(config, &t) && !pico4_lens_parse_stencil("{", &t) && NEAR(t, -1));
+
+	float uv[PICO4_LENS_MASK_MAX][2];
+	const double radius = 0.9;
+	// The outline: 24 vertices on the circle, the first on the +u axis, 15 degrees apart.
+	EXPECT(pico4_lens_mask(radius, PICO4_LENS_MASK_OUTLINE, uv) == PICO4_LENS_MASK_RING);
+	EXPECT(fabs(uv[0][0] - (0.5 + 0.5 * radius)) < 1e-6 && fabs(uv[0][1] - 0.5) < 1e-6);
+	for (int i = 0; i < PICO4_LENS_MASK_RING; i++) {
+		EXPECT(fabs(hypot(uv[i][0] - 0.5, uv[i][1] - 0.5) - radius / 2) < 1e-6);
+	}
+	// The visible and the hidden triangles share the target between them: the 24-gon and the rest.
+	const double gon = 0.5 * PICO4_LENS_MASK_RING * sin(2 * M_PI / PICO4_LENS_MASK_RING) * (radius / 2) * (radius / 2);
+	double visible = 0, hidden = 0;
+	EXPECT(pico4_lens_mask(radius, PICO4_LENS_MASK_VISIBLE, uv) == 3 * PICO4_LENS_MASK_RING);
+	for (int i = 0; i < 3 * PICO4_LENS_MASK_RING; i += 3) {
+		visible += twice_area(uv[i], uv[i + 1], uv[i + 2]) / 2;
+	}
+	EXPECT(pico4_lens_mask(radius, PICO4_LENS_MASK_HIDDEN, uv) == 3 * PICO4_LENS_MASK_TRIANGLES);
+	for (int i = 0; i < 3 * PICO4_LENS_MASK_TRIANGLES; i += 3) {
+		hidden += twice_area(uv[i], uv[i + 1], uv[i + 2]) / 2;
+		for (int k = i; k < i + 3; k++) {
+			// No hidden vertex inside the circle, none outside the target.
+			EXPECT(hypot(uv[k][0] - 0.5, uv[k][1] - 0.5) > radius / 2 - 1e-6);
+			EXPECT(uv[k][0] >= 0 && uv[k][0] <= 1 && uv[k][1] >= 0 && uv[k][1] <= 1);
+		}
+	}
+	EXPECT(fabs(visible - gon) < 1e-6 && fabs(hidden - (1 - gon)) < 1e-6);
+	// A circle through the edge midpoints: the eight triangles at the midpoints are empty, the corners stay.
+	hidden = 0;
+	EXPECT(pico4_lens_mask(1, PICO4_LENS_MASK_HIDDEN, uv) == 3 * PICO4_LENS_MASK_TRIANGLES);
+	for (int i = 0; i < 3 * PICO4_LENS_MASK_TRIANGLES; i += 3) {
+		hidden += twice_area(uv[i], uv[i + 1], uv[i + 2]) / 2;
+	}
+	EXPECT(fabs(hidden - (1 - 0.5 * PICO4_LENS_MASK_RING * sin(2 * M_PI / PICO4_LENS_MASK_RING) / 4)) < 1e-6);
+	// A ring beyond the target stays on it; no radius, no mesh.
+	EXPECT(pico4_lens_mask(1.2, PICO4_LENS_MASK_OUTLINE, uv) == PICO4_LENS_MASK_RING);
+	for (int i = 0; i < PICO4_LENS_MASK_RING; i++) {
+		EXPECT(uv[i][0] >= 0 && uv[i][0] <= 1 && uv[i][1] >= 0 && uv[i][1] <= 1);
+	}
+	EXPECT(pico4_lens_mask(0, PICO4_LENS_MASK_HIDDEN, uv) == 0 && pico4_lens_mask(-1, PICO4_LENS_MASK_HIDDEN, uv) == 0);
+	EXPECT(pico4_lens_mask(radius, (enum pico4_lens_mask_kind)3, uv) == 0);
+}
+
 int
 main(void)
 {
 	struct pico4_lens lens[2];
 	struct pico4_lens_ca ca;
+
+	test_mask();
 
 	EXPECT(pico4_lens_parse_optical(optical, lens));
 	EXPECT(NEAR(lens[0].f, 0.025) && NEAR(lens[0].k[1], 0.5) && NEAR(lens[1].k[0], 1));
