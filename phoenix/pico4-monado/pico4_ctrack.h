@@ -56,6 +56,14 @@ bool
 pico4_ctrack_get_aim(struct pico4_ctrack *t, int device, int64_t at_ns, struct xrt_space_relation *out);
 
 /*!
+ * Whether a controller lies still: its newest pose has PICO OS's still status (the gyro quiet for
+ * about 2 s), which is what PICO OS's still mode counts on. False while it moves and before the
+ * tracker has a pose for it.
+ */
+bool
+pico4_ctrack_still(struct pico4_ctrack *t, int device);
+
+/*!
  * A controller's per-unit data, as PICO OS loads it on each connect: its calibration record from
  * the station (@p chunks, pico4_station_get_calibration; NULL if the fetch failed) gives the IMU
  * calibration and the LED positions, and @p serial (from the connect notification) picks its gyro

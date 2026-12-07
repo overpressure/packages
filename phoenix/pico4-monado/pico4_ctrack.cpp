@@ -251,6 +251,15 @@ pico4_ctrack_get_aim(struct pico4_ctrack *t, int device, int64_t at_ns, struct x
 	return true;
 }
 
+extern "C" bool
+pico4_ctrack_still(struct pico4_ctrack *t, int device)
+{
+	if (t == nullptr || (device != PICO4_BLEMCU_LEFT && device != PICO4_BLEMCU_RIGHT)) {
+		return false;
+	}
+	return t->runner->status(device == PICO4_BLEMCU_LEFT ? kLeft : kRight) == OutputStatus::kStill;
+}
+
 extern "C" void
 pico4_ctrack_set_unit(struct pico4_ctrack *t, int device, const uint8_t (*chunks)[32], const char *serial)
 {

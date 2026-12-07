@@ -430,6 +430,14 @@ test_station_connection(void)
 	EXPECT(pico4_station_parse_connection(f, &hand, &c) == 1);
 	EXPECT(hand == PICO4_STATION_HAND_RIGHT && c.connected);
 	EXPECT(strcmp(c.software, "PR0326") == 0 && strcmp(c.serial, "TESTSERIAL0000001") == 0);
+	// Still mode needs both byte 12 bits: the controller's (1) and the station's (2).
+	EXPECT(c.still_support);
+	f[12] = 0x02;
+	EXPECT(pico4_station_parse_connection(f, &hand, &c) == 1 && !c.still_support);
+	f[12] = 0x05;
+	EXPECT(pico4_station_parse_connection(f, &hand, &c) == 1 && !c.still_support);
+	f[12] = 0x07;
+	EXPECT(pico4_station_parse_connection(f, &hand, &c) == 1 && c.still_support);
 
 	// Connected but invalid (status 2) is no connection; a disconnect names the hand.
 	f[9] = 0x12;
@@ -824,6 +832,35 @@ test_station_pairing_frames(void)
 }
 
 static void
+test_station_still_frames(void)
+{
+	// To the station: AA 01 26, the hand, count (00) or stop (01), the count as a u16, 00.
+	uint8_t f[PICO4_STATION_FRAME];
+	EXPECT(pico4_station_still_frame(f, PICO4_STATION_HAND_LEFT, true));
+	const uint8_t count_left[8] = {0xAA, 0x01, 0x26, 0x01, 0x00, PICO4_STATION_STILL_AFTER_S & 0xff,
+	                               PICO4_STATION_STILL_AFTER_S >> 8, 0x00};
+	EXPECT(memcmp(f, count_left, sizeof(count_left)) == 0 && f[39] == pico4_station_crc8(f, 39));
+	for (int i = 8; i < 39; i++) {
+		EXPECT(f[i] == 0);
+	}
+	EXPECT(pico4_station_still_frame(f, PICO4_STATION_HAND_RIGHT, false) && f[3] == 0x02 && f[4] == 0x01);
+	EXPECT(!pico4_station_still_frame(f, (enum pico4_station_hand)0, true));
+	EXPECT(!pico4_station_still_frame(f, (enum pico4_station_hand)3, true));
+	// Never the query (02) or the forced exit (03), another count, a quit level, or a tracker.
+	const uint8_t query[5] = {0x01, 0x02, PICO4_STATION_STILL_AFTER_S & 0xff, PICO4_STATION_STILL_AFTER_S >> 8, 0};
+	const uint8_t quit[5] = {0x01, 0x03, PICO4_STATION_STILL_AFTER_S & 0xff, PICO4_STATION_STILL_AFTER_S >> 8, 0};
+	const uint8_t other[5] = {0x01, 0x00, 0x10, 0x00, 0};
+	const uint8_t level[5] = {0x01, 0x00, PICO4_STATION_STILL_AFTER_S & 0xff, PICO4_STATION_STILL_AFTER_S >> 8, 1};
+	const uint8_t tracker[5] = {0x04, 0x00, PICO4_STATION_STILL_AFTER_S & 0xff, PICO4_STATION_STILL_AFTER_S >> 8, 0};
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, query, sizeof(query)));
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, quit, sizeof(quit)));
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, other, sizeof(other)));
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, level, sizeof(level)));
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, tracker, sizeof(tracker)));
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_CMD_STILL, count_left + 3, 4));
+}
+
+static void
 test_station_requests(void)
 {
 	struct pico4_station_request r;
@@ -1013,6 +1050,7 @@ main(void)
 	test_station_vibrate();
 	test_station_connection();
 	test_station_pairing_frames();
+	test_station_still_frames();
 	test_station_requests();
 	test_station_control();
 	test_calibration();
