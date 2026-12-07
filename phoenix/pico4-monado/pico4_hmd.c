@@ -77,6 +77,7 @@ DEBUG_GET_ONCE_OPTION(pico4_calibration, "PICO4_CALIBRATION_DIR", "/usr/share/qc
  * the layer squasher the memory bandwidth it needs for 90 Hz.
  */
 DEBUG_GET_ONCE_BOOL_OPTION(pico4_lens_ca, "PICO4_LENS_CA", false)
+DEBUG_GET_ONCE_BOOL_OPTION(pico4_hidden_area, "PICO4_HIDDEN_AREA", true)
 //! Fuse the SLAM poses with the IMU (pico4_fusion.c) rather than taking Monado's prediction of them.
 DEBUG_GET_ONCE_BOOL_OPTION(pico4_fusion, "PICO4_FUSION", true)
 DEBUG_GET_ONCE_NUM_OPTION(pico4_fusion_position_ms, "PICO4_FUSION_POSITION_MS", 150)
@@ -213,6 +214,8 @@ struct pico4_hmd
 	struct pico4_lens lens[2];
 	struct pico4_lens_ca ca;
 	bool has_lens;
+	//! The circle PICO OS's stencil mesh leaves of an eye's picture, as a tan-angle; 0 without one.
+	double mask_tan;
 
 	//! Lens separation read from the IPD MCU, metres.
 	double ipd_m; //!< Written by the IPD thread, read with relaxed atomics.
@@ -1268,6 +1271,22 @@ pico4_hmd_compute_inverse_distortion(
 	return true;
 }
 
+uint32_t
+pico4_hmd_hidden_area(struct xrt_device *xdev, uint32_t view, uint32_t kind, float out_uv[][2], uint32_t room)
+{
+	// Only for this driver's HMD with its lens model, whose field of view is the same on all four sides.
+	if (xdev == NULL || xdev->compute_distortion != pico4_hmd_compute_distortion || view > 1 ||
+	    room < PICO4_LENS_MASK_MAX) {
+		return 0;
+	}
+	struct pico4_hmd *h = pico4_hmd(xdev);
+	double edge = tan(xdev->hmd->distortion.fov[view].angle_right);
+	if (!(h->mask_tan > 0) || !(edge > 0)) {
+		return 0;
+	}
+	return (uint32_t)pico4_lens_mask(h->mask_tan / edge, (enum pico4_lens_mask_kind)kind, out_uv);
+}
+
 static char *
 read_text(const char *dir, const char *name)
 {
@@ -1326,6 +1345,17 @@ load_lens(struct pico4_hmd *h)
 	} else if (config == NULL || !pico4_lens_parse_ca(config, &h->ca)) {
 		h->ca = (struct pico4_lens_ca){{0}};
 		P4_INFO(h, "No chromatic aberration terms in %s, correcting geometry only", dir);
+	}
+	// What the lenses never show of an eye's picture, as PICO OS's stencil mesh masks it.
+	h->mask_tan = 0;
+	if (!h->has_lens || !debug_get_bool_option_pico4_hidden_area()) {
+		P4_INFO(h, "No hidden area: %s", h->has_lens ? "PICO4_HIDDEN_AREA=0" : "no lens data");
+	} else if (config == NULL || !pico4_lens_parse_stencil(config, &h->mask_tan)) {
+		h->mask_tan = 0;
+		P4_INFO(h, "No stencil mesh radius or frustum in %s: no hidden area", dir);
+	} else {
+		P4_INFO(h, "Hidden area: outside %.2f degrees from the middle of each eye's view",
+		        atan(h->mask_tan) * 180 / M_PI);
 	}
 	free(optical);
 	free(table);

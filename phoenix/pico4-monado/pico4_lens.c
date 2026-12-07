@@ -335,6 +335,115 @@ pico4_lens_parse_ca(const char *json_text, struct pico4_lens_ca *out_ca)
 	return found == 0x3f;
 }
 
+bool
+pico4_lens_parse_stencil(const char *json_text, double *out_tan)
+{
+	static const char *const names[] = {"sdk_lens_stencilMeshRadius",  "sdk_lens_leftFrustumNear",
+	                                    "sdk_lens_leftFrustumLeft",    "sdk_lens_leftFrustumRight",
+	                                    "sdk_lens_leftFrustumTop",     "sdk_lens_leftFrustumBottom"};
+	enum { RADIUS, NEAR_PLANE, LEFT, RIGHT, TOP, BOTTOM, COUNT };
+	double v[COUNT] = {0};
+	unsigned found = 0;
+	cJSON *root = cJSON_Parse(json_text);
+	const cJSON *entries = cJSON_GetObjectItemCaseSensitive(root, "configData");
+	const cJSON *entry;
+	cJSON_ArrayForEach(entry, entries)
+	{
+		const cJSON *key = cJSON_GetObjectItemCaseSensitive(entry, "keyName");
+		double value;
+		if (!cJSON_IsString(key) || !get_number(entry, "keyValue", &value)) {
+			continue;
+		}
+		for (int i = 0; i < COUNT; i++) {
+			if (strcmp(key->valuestring, names[i]) == 0) {
+				v[i] = value;
+				found |= 1u << i;
+			}
+		}
+	}
+	cJSON_Delete(root);
+	if (found != (1u << COUNT) - 1 || !(v[RADIUS] > 0) || !(v[NEAR_PLANE] > 0) || !(v[RIGHT] > 0)) {
+		return false;
+	}
+	// One circle only for a frustum that is the same on all four sides.
+	const double same = 1e-9;
+	if (fabs(v[LEFT] + v[RIGHT]) > same || fabs(v[TOP] - v[RIGHT]) > same || fabs(v[BOTTOM] + v[RIGHT]) > same) {
+		return false;
+	}
+	*out_tan = v[RADIUS] * v[RIGHT] / v[NEAR_PLANE];
+	return true;
+}
+
+//! One vertex of the mask from the target's clip coordinates (x right, y up, -1 to 1).
+static void
+mask_put(float out_uv[][2], int *n, double x, double y)
+{
+	out_uv[*n][0] = (float)(0.5 + 0.5 * x);
+	out_uv[*n][1] = (float)(0.5 - 0.5 * y);
+	(*n)++;
+}
+
+int
+pico4_lens_mask(double radius, enum pico4_lens_mask_kind kind, float out_uv[][2])
+{
+	if (!(radius > 0)) {
+		return 0;
+	}
+	// The ring: vertex i at 15 i degrees. The corners sit at its vertices 3, 9, 15 and 21, the edge
+	// midpoints at 0, 6, 12 and 18.
+	double ring[PICO4_LENS_MASK_RING][2];
+	for (int i = 0; i < PICO4_LENS_MASK_RING; i++) {
+		double a = i * (2 * M_PI / PICO4_LENS_MASK_RING);
+		double x = radius * cos(a), y = radius * sin(a);
+		ring[i][0] = x > 1 ? 1 : x < -1 ? -1 : x;
+		ring[i][1] = y > 1 ? 1 : y < -1 ? -1 : y;
+	}
+#define RING(i) ring[((i) + PICO4_LENS_MASK_RING) % PICO4_LENS_MASK_RING]
+	int n = 0;
+	switch (kind) {
+	case PICO4_LENS_MASK_OUTLINE:
+		for (int i = 0; i < PICO4_LENS_MASK_RING; i++) {
+			mask_put(out_uv, &n, ring[i][0], ring[i][1]);
+		}
+		break;
+	case PICO4_LENS_MASK_VISIBLE:
+		for (int i = 0; i < PICO4_LENS_MASK_RING; i++) {
+			mask_put(out_uv, &n, 0, 0);
+			mask_put(out_uv, &n, RING(i)[0], RING(i)[1]);
+			mask_put(out_uv, &n, RING(i + 1)[0], RING(i + 1)[1]);
+		}
+		break;
+	case PICO4_LENS_MASK_HIDDEN:
+		for (int quarter = 0; quarter < 4; quarter++) {
+			// This quarter's edge midpoint, its corner and the next quarter's edge midpoint.
+			static const double mid[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+			static const double corner[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+			const double *m = mid[quarter], *c = corner[quarter], *next = mid[(quarter + 1) % 4];
+			int at = 6 * quarter; // the ring vertex at the edge midpoint
+			for (int i = at - 1; i < at + 1; i++) {
+				mask_put(out_uv, &n, m[0], m[1]);
+				mask_put(out_uv, &n, RING(i)[0], RING(i)[1]);
+				mask_put(out_uv, &n, RING(i + 1)[0], RING(i + 1)[1]);
+			}
+			mask_put(out_uv, &n, c[0], c[1]);
+			mask_put(out_uv, &n, m[0], m[1]);
+			mask_put(out_uv, &n, RING(at + 1)[0], RING(at + 1)[1]);
+			for (int i = at + 1; i < at + 5; i++) {
+				mask_put(out_uv, &n, c[0], c[1]);
+				mask_put(out_uv, &n, RING(i)[0], RING(i)[1]);
+				mask_put(out_uv, &n, RING(i + 1)[0], RING(i + 1)[1]);
+			}
+			mask_put(out_uv, &n, c[0], c[1]);
+			mask_put(out_uv, &n, RING(at + 5)[0], RING(at + 5)[1]);
+			mask_put(out_uv, &n, next[0], next[1]);
+		}
+		break;
+	default: break;
+	}
+#undef RING
+	return n;
+}
+
 double
 pico4_lens_scale(const struct pico4_lens *lens, double rsq)
 {

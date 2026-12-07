@@ -49,6 +49,19 @@ pico4_hmd_compute_inverse_distortion(
     struct xrt_device *xdev, uint32_t view, uint32_t channel, float u, float v, float *out_u, float *out_v);
 
 /*!
+ * The part of @p view's render target the PICO 4's lenses never show, as PICO OS's stencil mesh
+ * masks it (pico4_lens_mask), in the target's texture coordinates: @p kind 0 triangles over the
+ * hidden part, 1 triangles over the visible part, 2 the border between them as a line loop, as
+ * SteamVR's three hidden area meshes. Returns the number of vertices written to @p out_uv, which
+ * needs @p room for 96; 0 for other devices and when the stock lens configuration names no stencil
+ * mesh.
+ *
+ * @ingroup drv_pico4
+ */
+uint32_t
+pico4_hmd_hidden_area(struct xrt_device *xdev, uint32_t view, uint32_t kind, float out_uv[][2], uint32_t room);
+
+/*!
  * Whether the PICO 4 HMD is worn, from its wear sensor (the proximity sensor on the sensor DSP,
  * PICO OS's way). False for other devices and until the sensor has reported; SteamVR's user
  * presence (/proximity) comes from this.

@@ -1,0 +1,40 @@
+diff --git a/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp b/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
+index 4061c4d55..3e46d98e6 100644
+--- a/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
++++ b/src/xrt/state_trackers/steamvr_drv/ovrd_driver.cpp
+@@ -89,6 +89,10 @@ extern "C" void
+ pico4_hmd_set_brightness(struct xrt_device *xdev, int level) __attribute__((weak));
+ extern "C" void
+ pico4_hmd_standby(struct xrt_device *xdev, bool standby) __attribute__((weak));
++// What the PICO 4's lenses never show of an eye's render target (pico4_interface.h); weak as above.
++extern "C" uint32_t
++pico4_hmd_hidden_area(struct xrt_device *xdev, uint32_t view, uint32_t kind, float out_uv[][2], uint32_t room)
++    __attribute__((weak));
+ extern "C" bool
+ pico4_hmd_depth_mesh(struct xrt_device *xdev,
+                      uint64_t after,
+@@ -2192,6 +2196,24 @@ CDeviceDriver_Monado::Activate(vr::TrackedDeviceIndex_t unObjectId)
+ 	float rates[] = {72.f, 90.f};
+ 	vr::VRProperties()->SetProperty(m_ulPropertyContainer, vr::Prop_DisplayAvailableFrameRates_Float_Array, rates,
+ 	                                sizeof(rates), vr::k_unFloatPropertyTag);
++	// SteamVR's hidden area meshes: the part of each eye's render target the lenses never show,
++	// which a game then does not draw (docs/internals/xr/lenses.md#hidden-area). Three per eye:
++	// triangles over the hidden part, triangles over the visible part and the border between them.
++	if (pico4_hmd_hidden_area != NULL) {
++		for (uint32_t eye = 0; eye < 2; eye++) {
++			for (uint32_t kind = 0; kind < vr::k_eHiddenAreaMesh_Max; kind++) {
++				float uv[96][2];
++				uint32_t count = pico4_hmd_hidden_area(m_xdev, eye, kind, uv, 96);
++				if (count == 0) {
++					continue;
++				}
++				vr::VRProperties()->SetProperty(
++				    m_ulPropertyContainer,
++				    static_cast<vr::ETrackedDeviceProperty>(vr::Prop_DisplayHiddenArea_Binary_Start + kind * 2 + eye),
++				    uv, count * sizeof(uv[0]), vr::k_unHiddenAreaPropertyTag);
++			}
++		}
++	}
+ 	vr::VRProperties()->SetFloatProperty( m_ulPropertyContainer, vr::Prop_SecondsFromVsyncToPhotons_Float, m_flSecondsFromVsyncToPhotons);
+ 
+ 	// return a constant that's not 0 (invalid) or 1 (reserved for Oculus)
