@@ -8,6 +8,8 @@
 
 #include "pico4_ctrack_runner.hpp"
 
+#include <pthread.h>
+
 #include <chrono>
 #include <cstring>
 
@@ -150,6 +152,9 @@ Runner::publish(int64_t frame_t_ns, const Pose &T_WH)
 void
 Runner::run()
 {
+	// Named like the driver's other threads: unnamed, it carries the name of whichever SteamVR
+	// client thread created it ("1234: vrstartup"), and its share of a core looks like SteamVR's.
+	pthread_setname_np(pthread_self(), "PICO 4 ctrack");
 	std::unique_lock<std::mutex> l(lock_);
 	while (!stop_) {
 		if (unit_pending_[0] || unit_pending_[1]) {
