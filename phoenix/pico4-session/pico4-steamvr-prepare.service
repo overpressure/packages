@@ -1,0 +1,12 @@
+# Before each SteamVR start, once the last one has stopped (docs/session.md, SteamVR configuration): the
+# shared memory that ended processes left in /dev/shm, then the image's SteamVR settings into the user's
+# file, which vrserver and vrcompositor read when they start. Valve's steamvr.service starts SteamVR in
+# an ExecStartPre= of its own, so a step added to its ExecStartPre= runs after SteamVR has read them.
+[Unit]
+Description=Prepare SteamVR's start: stale shared memory, the image's settings
+Before=steamvr.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/libexec/pico4/shm-clean
+ExecStart=/usr/libexec/pico4/steamvr-settings

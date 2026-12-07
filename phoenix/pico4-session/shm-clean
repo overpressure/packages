@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Unlicense
+"""Removes the shared memory that the session user's ended processes left in /dev/shm.
+
+The Steam client keeps buffers in /dev/shm (u<uid>-Shm_*) and removes them when it quits. A SteamVR
+restart ends Valve's session and the Steam client with it, and then they stay: up to 60 MB a restart,
+a few hundred MB with a game running, in memory until the next boot; once /dev/shm is full, Steam and
+wineserver end with SIGBUS. FEX leaves a fex-<pid>-stats file for each emulated process.
+
+Before SteamVR starts (pico4-steamvr-prepare.service) this removes the session user's u<uid>-Shm_*
+files that no process maps or holds open and that have not changed for a minute, and the fex-<pid>-stats
+files whose process is gone. The next Steam client is not running yet then: Valve's steam.service starts
+after steamvr.service. That matters, as Steam uses some of the same names again in its next run. While a
+vrcompositor runs it removes nothing: its capabilities close its maps to the user, so what it holds
+cannot be seen. See docs/session.md, SteamVR configuration.
+
+    shm-clean [SHM_DIR [PROC_DIR]]
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+SETTLE_S = 60  # a file that changed this recently may be one a process is still setting up
+FEX_STATS = re.compile(r"fex-(\d+)-stats")
+
+
+def scan(shm: Path, proc: Path) -> tuple[set[str], set[str], bool]:
+    """Names in shm that a process maps or holds open, the running pids, and whether a vrcompositor runs."""
+    held: set[str] = set()
+    pids: set[str] = set()
+    compositor = False
+    prefix = f"{shm}/"
+    for p in proc.iterdir():
+        if not p.name.isdigit():
+            continue
+        pids.add(p.name)
+        try:
+            compositor |= (p / "comm").read_text(encoding="utf-8").strip() == "vrcompositor"
+            for line in (p / "maps").read_text(encoding="utf-8", errors="replace").splitlines():
+                i = line.find(prefix)
+                if i >= 0:
+                    held.add(line[i + len(prefix) :].strip())
+            for fd in (p / "fd").iterdir():
+                target = str(fd.readlink())
+                if target.startswith(prefix):
+                    held.add(target[len(prefix) :])
+        except OSError:
+            continue  # ended meanwhile, or closed to this user (see above)
+    return held, pids, compositor
+
+
+def main(argv: Sequence[str]) -> int:
+    """Remove what ended processes left behind; never fails the start."""
+    shm = Path(argv[1] if argv[1:] else "/dev/shm")  # noqa: S108  # the directory cleaned, not a temporary file
+    proc = Path(argv[2] if argv[2:] else "/proc")
+    uid = os.getuid()
+    held, pids, compositor = scan(shm, proc)
+    if compositor:
+        print("shm-clean: a vrcompositor runs, nothing removed")
+        return 0
+    now = time.time()
+    removed = freed = 0
+    for f in shm.iterdir():
+        try:
+            st = f.lstat()
+        except OSError:
+            continue
+        if st.st_uid != uid or not stat.S_ISREG(st.st_mode):
+            continue
+        fex = FEX_STATS.fullmatch(f.name)
+        if f.name.startswith(f"u{uid}-Shm_"):
+            stale = f.name not in held and now - st.st_mtime > SETTLE_S
+        elif fex:
+            stale = fex[1] not in pids
+        else:
+            continue
+        if stale:
+            try:
+                f.unlink()
+            except OSError:
+                continue
+            removed += 1
+            freed += st.st_blocks * 512
+    if removed:
+        print(f"shm-clean: removed {removed} files that ended processes left, {freed / 1e6:.0f} MB")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

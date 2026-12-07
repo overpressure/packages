@@ -35,6 +35,7 @@ source=(pico4-session
         pico4-onboarding.service
         pico4-roomview.service
         pico4-steamvr-failed.service
+        pico4-steamvr-prepare.service
         steam.service.d-50-pico4.conf
         55-pico4-first-run.conf
         steamvr.service.d-50-pico4.conf
@@ -47,6 +48,7 @@ source=(pico4-session
         session
         session-switch
         session-target
+        shm-clean
         steam-language
         steam-proton-mapping
         steamvr-ended
@@ -63,7 +65,8 @@ source=(pico4-session
         test_steam_proton_mapping.py
         test_vr_performance.py
         test_first_run_setup.py
-        test_atomupd.py)
+        test_atomupd.py
+        test_shm_clean.py)
 sha256sums=('6dd8cda751033318aca350f3dbbed8a29860431777488b4acc042e8f1b9572b3'
             '312fa36fde05ce021496965bd33fe9df9e5423538541ea2f61dddc77253aa1aa'
             '3f3639e206a29d8748c1eeccea22b6389592910080d021466b8add37ff1b8d37'
@@ -82,9 +85,10 @@ sha256sums=('6dd8cda751033318aca350f3dbbed8a29860431777488b4acc042e8f1b9572b3'
             '6251d03b432537997d267edb1a63943e8d7dcee567bbe1efd17e131867b08afd'
             '08c94b2d813787262e686bd4b04113b536292bbda6a61332fded3227e03ae5f1'
             '4978ae339056fd80174a56b152e0a986967e21a2c0b3c559ee87d016cf89b93f'
+            '00375f8be797d020b36b8df387b527e7323fa2dcc0ab402fce799f958bcf8318'
             '552df4f4973a5f2f336b1705f9aa678e270c20b211a31bad0f56ab5fd28b40c7'
             '0a03ed543c526dd4fed3b3354e381895fdb262c1f1da023a27371d752246304b'
-            '81c054dae3375efd42bb595d97aca11680f5f05f7690f3a73c7de5e30f112036'
+            'be0cf5cc4c3058f464d8060bd44a68bacf75d6471101cbf78ee7842b11350f3b'
             'a9ee51a475a8bd527571fa2e36d041ba524ae90f263f3bb7b41246599e50b7e6'
             'e9d245af21038b0db990d91ea1fccb9f5d08f8d2b0387e9188d509136e651f8c'
             'b8299c7143250f40ac59c11adbb5289a506860a7b05c804fc54398c50668b41b'
@@ -94,6 +98,7 @@ sha256sums=('6dd8cda751033318aca350f3dbbed8a29860431777488b4acc042e8f1b9572b3'
             '014822636025672f49994474db118134d49b8c807df577992e30132f4442cb9a'
             '7bac841b0850b271fc50711ab7bdb04bf29f679af5a877795ec61149e7c7a156'
             'eb73a4a72c3b3559e0ec323739773343254bcfc78369871833a9136f02d67858'
+            '4df6e1f433d017563ca3d35409f0d21f3be67d1e19d6e9b4be106c2f473b54e7'
             '76ef95a4f1ebb629b04d8d5df882e681f15ab2ad11f19941c50fe4c79c5dddeb'
             'cb5395cf33923315d8e3e7ab562e43fb144169dab5d676528b6d2cc127bc1ab5'
             '1e781ed5da2cded1a92e0e1d5d557e4da929b4aeddad829f9248e81a57bf5177'
@@ -110,10 +115,11 @@ sha256sums=('6dd8cda751033318aca350f3dbbed8a29860431777488b4acc042e8f1b9572b3'
             '6ec565db07ed8b08cdfac49afada3f319a4c010c225635fb6062c6f5310f3883'
             '0d023d0e215d653db55842eb38a033a453560899385a774bea4edf6c11f5ae2e'
             'e9c026dfdd85468ac90e6b71a87ac1a2d00332a1437c20e39ff7ebf3fd475724'
-            'f1ccf770b2bca31d4e4e9fc5eaf74cf686b6795febdac0e968bba34daf3b67e6')
+            'f1ccf770b2bca31d4e4e9fc5eaf74cf686b6795febdac0e968bba34daf3b67e6'
+            '9da4c1b33518b5d69e77303aee3a482b7be6c5bedbec1b8e1561250036e8d4a4')
 
 build() {
-  python3 -B -m unittest test_session_units test_steamvr_settings test_steam_proton_mapping test_vr_performance test_first_run_setup test_atomupd
+  python3 -B -m unittest test_session_units test_steamvr_settings test_steam_proton_mapping test_vr_performance test_first_run_setup test_atomupd test_shm_clean
 }
 
 package() {
@@ -135,6 +141,7 @@ package() {
   install -Dm644 pico4-onboarding.service "$pkgdir/usr/lib/systemd/user/pico4-onboarding.service"
   install -Dm644 pico4-roomview.service "$pkgdir/usr/lib/systemd/user/pico4-roomview.service"
   install -Dm644 pico4-steamvr-failed.service "$pkgdir/usr/lib/systemd/user/pico4-steamvr-failed.service"
+  install -Dm644 pico4-steamvr-prepare.service "$pkgdir/usr/lib/systemd/user/pico4-steamvr-prepare.service"
   install -Dm644 steam.service.d-50-pico4.conf "$pkgdir/usr/lib/systemd/user/steam.service.d/50-pico4.conf"
   install -Dm644 55-pico4-first-run.conf "$pkgdir/usr/lib/systemd/user/steam.service.d/55-pico4-first-run.conf"
   install -Dm644 steamvr.service.d-50-pico4.conf "$pkgdir/usr/lib/systemd/user/steamvr.service.d/50-pico4.conf"
@@ -147,6 +154,7 @@ package() {
   install -Dm755 session "$pkgdir/usr/libexec/pico4/session"
   install -Dm755 session-switch "$pkgdir/usr/libexec/pico4/session-switch"
   install -Dm755 session-target "$pkgdir/usr/libexec/pico4/session-target"
+  install -Dm755 shm-clean "$pkgdir/usr/libexec/pico4/shm-clean"
   install -Dm755 steam-language "$pkgdir/usr/libexec/pico4/steam-language"
   install -Dm755 steam-proton-mapping "$pkgdir/usr/libexec/pico4/steam-proton-mapping"
   install -Dm755 steamvr-ended "$pkgdir/usr/libexec/pico4/steamvr-ended"
