@@ -187,6 +187,8 @@ struct pico4_slam
 	//! A restart of the capture asked for by the stall check, done by the camera thread.
 	const char *restart_why;
 	uint64_t capture_restarts;
+	//! The system's sleep (pico4_slam_sleep): asked for, and the camera thread's capture closed for it.
+	bool sleep_wanted, capture_asleep;
 	struct os_thread_helper oth;
 
 	int cam_count;           //!< Cameras in the tracker.
@@ -1285,26 +1287,29 @@ imu_push_thread(void *ptr)
 	return NULL;
 }
 
-/*!
- * The capture again from the start, as pico4_slam_create starts it: the station's camera sync off,
- * the capture closed and opened, the sync on, the exposure set (camera thread). A stream that
- * stays stuck recovers only this way.
- */
-static bool
-restart_capture(struct pico4_slam *s, const char *why)
+//! The capture closed: the station's camera sync off, the capture let go of (camera thread).
+static void
+stop_capture(struct pico4_slam *s)
 {
-	s->capture_restarts++;
-	SLAM_WARN(s, "Restarting the camera capture (%llu so far): %s", (unsigned long long)s->capture_restarts, why);
 	pico4_station_camera_stop(s->station);
 	rgb_let_go(s);
-	// The RGB camera starts again where its auto exposure was.
-	s->cam_config.rgb_exposure_lines = s->rgb ? s->rgb_lines : 0;
-	s->cam_config.rgb_gain = s->rgb ? s->rgb_gain : 0;
-	s->rgb_paused = false; // a new capture streams from its start
 	pico4_cam_close(s->cam);
 	s->cam = NULL;
 	drop_group(s);
 	pico4_cam_assembly_reset(&s->leds.assembly);
+}
+
+/*!
+ * The capture opened as pico4_slam_create opened it, then the station's camera sync on and the
+ * exposure set (camera thread).
+ */
+static bool
+start_capture(struct pico4_slam *s)
+{
+	// The RGB camera starts again where its auto exposure was.
+	s->cam_config.rgb_exposure_lines = s->rgb ? s->rgb_lines : 0;
+	s->cam_config.rgb_gain = s->rgb ? s->rgb_gain : 0;
+	s->rgb_paused = false; // a new capture streams from its start
 	int r;
 	if ((r = pico4_cam_open(&s->cam, &s->cam_config)) < 0 || (r = pico4_cam_start(s->cam)) < 0) {
 		SLAM_ERROR(s, "The tracking cameras did not start again: %s", strerror(-r));
@@ -1327,6 +1332,16 @@ restart_capture(struct pico4_slam *s, const char *why)
 	return true;
 }
 
+//! The capture again from the start (camera thread). A stream that stays stuck recovers only this way.
+static bool
+restart_capture(struct pico4_slam *s, const char *why)
+{
+	s->capture_restarts++;
+	SLAM_WARN(s, "Restarting the camera capture (%llu so far): %s", (unsigned long long)s->capture_restarts, why);
+	stop_capture(s);
+	return start_capture(s);
+}
+
 static void *
 camera_thread(void *ptr)
 {
@@ -1341,6 +1356,29 @@ camera_thread(void *ptr)
 	os_thread_helper_lock(&s->oth);
 	while (os_thread_helper_is_running_locked(&s->oth)) {
 		os_thread_helper_unlock(&s->oth);
+		// The system's sleep (pico4_slam_sleep), as PICO OS stops its tracking for it: the capture
+		// closes before the station that syncs the cameras goes off, and opens once it is back.
+		bool sleep_wanted = __atomic_load_n(&s->sleep_wanted, __ATOMIC_ACQUIRE);
+		if (sleep_wanted != s->capture_asleep) {
+			slept_ns = pico4_slept_ns();
+			timeouts = 0;
+			if (sleep_wanted) {
+				stop_capture(s);
+				s->restart_why = NULL;
+				SLAM_INFO(s, "System sleep: the tracking cameras stop");
+			} else {
+				SLAM_INFO(s, "System wake: the tracking cameras start again");
+				start_capture(s); // if it fails, the checks below restart it
+				restarted_ns = tracking_frame_ns = os_monotonic_get_ns();
+			}
+			__atomic_store_n(&s->capture_asleep, sleep_wanted, __ATOMIC_RELEASE);
+		}
+		if (s->capture_asleep) {
+			slept_ns = pico4_slept_ns(); // the capture after the wake is a new one anyway
+			os_nanosleep(50 * U_TIME_1MS_IN_NS);
+			os_thread_helper_lock(&s->oth);
+			continue;
+		}
 		// The capture streamed into a suspend: a new capture after it, as after an ISP error.
 		int64_t slept = pico4_slept_ns();
 		if (slept - slept_ns > PICO4_SLEEP_DETECT_NS) {
@@ -2040,6 +2078,20 @@ pico4_slam_reset(struct pico4_slam *s)
 	t_slam_reset(s->tracker);
 }
 
+bool
+pico4_slam_sleep(struct pico4_slam *s, bool asleep)
+{
+	if (s == NULL) {
+		return true;
+	}
+	__atomic_store_n(&s->sleep_wanted, asleep, __ATOMIC_RELEASE);
+	// The camera thread waits for frames up to 200 ms at a time, a restart takes about a second.
+	for (int i = 0; asleep && i < 200 && !__atomic_load_n(&s->capture_asleep, __ATOMIC_ACQUIRE); i++) {
+		os_nanosleep(10 * U_TIME_1MS_IN_NS);
+	}
+	return !asleep || __atomic_load_n(&s->capture_asleep, __ATOMIC_ACQUIRE);
+}
+
 void
 pico4_slam_destroy(struct pico4_slam **ptr)
 {
@@ -2160,6 +2212,14 @@ void
 pico4_slam_reset(struct pico4_slam *s)
 {
 	(void)s;
+}
+
+bool
+pico4_slam_sleep(struct pico4_slam *s, bool asleep)
+{
+	(void)s;
+	(void)asleep;
+	return true;
 }
 
 void

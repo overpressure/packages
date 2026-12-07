@@ -39,6 +39,22 @@ now_s()
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
+/*!
+ * How long the system has slept since boot: CLOCK_BOOTTIME runs on in suspend, CLOCK_MONOTONIC
+ * (now_s) stops. When it grows, the system has just woken up.
+ */
+inline double
+slept_s()
+{
+	timespec b, m;
+	clock_gettime(CLOCK_BOOTTIME, &b);
+	clock_gettime(CLOCK_MONOTONIC, &m);
+	return (double)(b.tv_sec - m.tv_sec) + (b.tv_nsec - m.tv_nsec) / 1e9;
+}
+
+//! A rise of slept_s() that means a sleep, well above the drift between the two clocks.
+constexpr double kWokeS = 1.0;
+
 //! SteamVR's interfaces for an overlay application, and how to let go of them.
 struct Vr
 {

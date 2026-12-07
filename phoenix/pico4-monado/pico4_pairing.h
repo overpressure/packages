@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-//! Seconds after the start before missing controllers count as missing (they reconnect by themselves).
+//! Seconds after the start or a wake before missing controllers count as missing (they reconnect by themselves).
 #define PICO4_PAIRING_WAIT_S 20.0
 //! How long each pairing listens, as `pico4-station pair` by default.
 #define PICO4_PAIRING_LISTEN_S 60

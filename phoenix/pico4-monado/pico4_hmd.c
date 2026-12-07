@@ -16,7 +16,8 @@
  * resets it once, which makes the controllers reconnect and lets SLAM start
  * the cameras' frame sync, and acknowledges its frames from a thread. The
  * controllers' packets arrive through the same sensor service (the "ble_mcu"
- * sensor) and go to the two controller devices (pico4_controller.c).
+ * sensor) and go to the two controller devices (pico4_controller.c). When the
+ * system sleeps, the cameras stop and the station sleeps with it, as on PICO OS.
  *
  * @ingroup drv_pico4
  */
@@ -34,6 +35,7 @@
 #include "pico4_ssc.h"
 #include "pico4_station.h"
 
+#include "xrt/xrt_config_have.h"
 #include "xrt/xrt_defines.h"
 #include "xrt/xrt_device.h"
 #include "xrt/xrt_prober.h"
@@ -64,6 +66,10 @@
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
+
+#ifdef XRT_HAVE_SYSTEMD
+#include <systemd/sd-bus.h>
+#endif
 
 DEBUG_GET_ONCE_LOG_OPTION(pico4_log, "PICO4_LOG", U_LOGGING_INFO)
 DEBUG_GET_ONCE_NUM_OPTION(pico4_imu_rate, "PICO4_IMU_RATE", 1000)
@@ -151,6 +157,10 @@ struct pico4_hmd
 	struct os_thread_helper station_oth;
 	//! Pairing while the session runs (pico4-station, the onboarding): served by the station thread.
 	struct pico4_station_control *station_control;
+	//! The station sleeps with the system (system_sleep_thread); its thread leaves it alone meanwhile.
+	bool station_asleep;
+	struct os_thread_helper sleep_oth;
+	int sleep_inhibitor; //!< logind's delay lock for sleep, -1 while none is held.
 	struct pico4_controller *controllers[2];
 	uint64_t blemcu_packets;
 	uint64_t blemcu_future; //!< Controller IMU samples stamped after their arrival, dropped.
@@ -763,6 +773,12 @@ station_thread(void *ptr)
 	os_thread_helper_lock(&h->station_oth);
 	while (os_thread_helper_is_running_locked(&h->station_oth)) {
 		os_thread_helper_unlock(&h->station_oth);
+		// Asleep with the system: no frames to take and no controllers until it is back.
+		if (__atomic_load_n(&h->station_asleep, __ATOMIC_ACQUIRE)) {
+			os_nanosleep(U_TIME_1MS_IN_NS * 100);
+			os_thread_helper_lock(&h->station_oth);
+			continue;
+		}
 		if (pico4_station_poll(h->station, 100) < 0) {
 			os_nanosleep(U_TIME_1MS_IN_NS * 100);
 		}
@@ -877,6 +893,147 @@ setup_station(struct pico4_hmd *h)
 	}
 }
 
+#ifdef XRT_HAVE_SYSTEMD
+/*
+ * System sleep. vrserver tells its drivers nothing when the system sleeps with the headset already
+ * in standby (the usual way to sleep), so the driver watches logind itself, as vrserver does.
+ */
+
+/*!
+ * Before the system sleeps, as PICO OS's station service when its VR mode stops for the sleep: the
+ * tracking cameras stop, the controllers go to slow advertising and the station's power goes off.
+ * Otherwise the controllers stay connected and drain their batteries while the headset sleeps.
+ */
+static void
+station_to_sleep(struct pico4_hmd *h)
+{
+	if (__atomic_load_n(&h->station_asleep, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	__atomic_store_n(&h->station_asleep, true, __ATOMIC_RELEASE);
+	if (!pico4_slam_sleep(h->slam, true)) {
+		P4_WARN(h, "System sleep: the tracking cameras did not stop within 2 s");
+	}
+	int r = pico4_station_sleep(h->station);
+	if (r < 0) {
+		P4_WARN(h, "System sleep: controller radio off, slow advertising unconfirmed (%s)", strerror(-r));
+	} else {
+		P4_INFO(h, "System sleep: controllers in slow advertising, controller radio off");
+	}
+}
+
+//! After the system woke, as PICO OS's station service when its VR mode starts again.
+static void
+station_wake_up(struct pico4_hmd *h)
+{
+	if (!__atomic_load_n(&h->station_asleep, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	// As at the driver's start: the power on, the station's announcement answered.
+	int r = pico4_station_reset(h->station);
+	if (r < 0) {
+		P4_WARN(h, "System wake: the controller radio's reset: %s; once more", strerror(-r));
+		r = pico4_station_reset(h->station);
+	}
+	__atomic_store_n(&h->station_asleep, false, __ATOMIC_RELEASE);
+	if (r < 0) {
+		P4_ERROR(h, "System wake: the controller radio did not come back (%s)", strerror(-r));
+	} else {
+		P4_INFO(h, "System wake: controller radio on, the controllers reconnect");
+	}
+	pico4_slam_sleep(h->slam, false);
+}
+
+//! logind delays the system's sleep until this lock goes, for up to its InhibitDelayMaxSec.
+static void
+take_sleep_inhibitor(struct pico4_hmd *h, sd_bus *bus)
+{
+	sd_bus_error error = SD_BUS_ERROR_NULL;
+	sd_bus_message *reply = NULL;
+	int fd = -1;
+	int r = sd_bus_call_method(bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+	                           "org.freedesktop.login1.Manager", "Inhibit", &error, &reply, "ssss", "sleep",
+	                           "PICO 4 controllers", "The controllers sleep with the headset", "delay");
+	if (r >= 0) {
+		r = sd_bus_message_read(reply, "h", &fd);
+	}
+	if (r >= 0) {
+		// The descriptor belongs to the message.
+		h->sleep_inhibitor = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+		r = h->sleep_inhibitor < 0 ? -errno : 0;
+	}
+	if (r < 0) {
+		P4_WARN(h, "No sleep delay from logind (%s): the controllers may stay on while the system sleeps",
+		        error.message != NULL ? error.message : strerror(-r));
+	}
+	sd_bus_error_free(&error);
+	sd_bus_message_unref(reply);
+}
+
+static void
+drop_sleep_inhibitor(struct pico4_hmd *h)
+{
+	if (h->sleep_inhibitor >= 0) {
+		close(h->sleep_inhibitor);
+		h->sleep_inhibitor = -1;
+	}
+}
+
+//! logind's PrepareForSleep: true before the system sleeps, false after it woke (or did not sleep).
+static int
+on_prepare_for_sleep(sd_bus_message *m, void *user, sd_bus_error *error)
+{
+	(void)error;
+	struct pico4_hmd *h = (struct pico4_hmd *)user;
+	int start = 0;
+	if (sd_bus_message_read(m, "b", &start) < 0) {
+		return 0;
+	}
+	if (start) {
+		station_to_sleep(h);
+		drop_sleep_inhibitor(h);
+	} else {
+		take_sleep_inhibitor(h, sd_bus_message_get_bus(m));
+		station_wake_up(h);
+	}
+	return 0;
+}
+
+static void *
+system_sleep_thread(void *ptr)
+{
+	struct pico4_hmd *h = (struct pico4_hmd *)ptr;
+	sd_bus *bus = NULL;
+
+	os_thread_helper_name(&h->sleep_oth, "PICO 4 sleep");
+	int r = sd_bus_open_system(&bus);
+	if (r >= 0) {
+		r = sd_bus_match_signal(bus, NULL, "org.freedesktop.login1", "/org/freedesktop/login1",
+		                        "org.freedesktop.login1.Manager", "PrepareForSleep", on_prepare_for_sleep, h);
+	}
+	if (r >= 0) {
+		take_sleep_inhibitor(h, bus);
+	}
+	os_thread_helper_lock(&h->sleep_oth);
+	while (r >= 0 && os_thread_helper_is_running_locked(&h->sleep_oth)) {
+		os_thread_helper_unlock(&h->sleep_oth);
+		r = sd_bus_process(bus, NULL);
+		if (r == 0) {
+			r = sd_bus_wait(bus, 200 * 1000); // µs: the session's end is seen within 200 ms
+		}
+		r = r == -EINTR ? 0 : r;
+		os_thread_helper_lock(&h->sleep_oth);
+	}
+	os_thread_helper_unlock(&h->sleep_oth);
+	if (r < 0) {
+		P4_WARN(h, "logind's bus: %s; the controllers stay on while the system sleeps", strerror(-r));
+	}
+	drop_sleep_inhibitor(h);
+	sd_bus_flush_close_unref(bus);
+	return NULL;
+}
+#endif // XRT_HAVE_SYSTEMD
+
 /*!
  * The headset's battery, from its power supply (the PMIC's fuel gauge):
  * capacity in percent and the charger's status.
@@ -910,6 +1067,10 @@ pico4_hmd_destroy(struct xrt_device *xdev)
 	struct pico4_hmd *h = pico4_hmd(xdev);
 
 	// A failed create gets here with helpers never initialised; Monado asserts on those.
+	// The sleep watcher first: it works the station and the cameras.
+	if (h->sleep_oth.initialized) {
+		os_thread_helper_destroy(&h->sleep_oth);
+	}
 	if (h->oth.initialized) {
 		os_thread_helper_destroy(&h->oth);
 	}
@@ -931,8 +1092,9 @@ pico4_hmd_destroy(struct xrt_device *xdev)
 			pico4_controller_release(h->controllers[i]);
 		}
 	}
-	// Nobody serves the controllers now: they wait for the next start in slow advertising.
-	int station_sleep = pico4_station_sleep(h->station);
+	// Nobody serves the controllers now: they wait for the next start in slow advertising (where
+	// a system sleep without its wake already left them).
+	int station_sleep = h->station_asleep ? 0 : pico4_station_sleep(h->station);
 	if (station_sleep < 0) {
 		P4_WARN(h, "Controller radio to sleep: %s", strerror(-station_sleep));
 	}
@@ -1412,6 +1574,7 @@ pico4_hmd_create(void)
 	h->log_level = debug_get_log_option_pico4_log();
 	h->temperature_c = NAN;
 	h->worn = -1;
+	h->sleep_inhibitor = -1;
 
 	h->base.update_inputs = u_device_noop_update_inputs;
 	h->base.get_tracked_pose = pico4_hmd_get_tracked_pose;
@@ -1555,6 +1718,13 @@ pico4_hmd_create(void)
 		u_var_add_ro_u64(h, &h->track.runaways, "slam_runaways");
 		u_var_add_ro_f32(h, &h->track.last_error_m, "slam_error_m");
 	}
+#ifdef XRT_HAVE_SYSTEMD
+	// Last: it works the station and the cameras.
+	if (h->station != NULL && (os_thread_helper_init(&h->sleep_oth) != 0 ||
+	                           os_thread_helper_start(&h->sleep_oth, system_sleep_thread, h) != 0)) {
+		P4_WARN(h, "No sleep watcher: the controllers stay on while the system sleeps");
+	}
+#endif
 	return &h->base;
 
 fail:

@@ -251,7 +251,7 @@ diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt
 index bd31b3374..747bbfd36 100644
 --- a/src/xrt/drivers/CMakeLists.txt
 +++ b/src/xrt/drivers/CMakeLists.txt
-@@ -249,6 +249,64 @@ if(XRT_BUILD_DRIVER_ROKID)
+@@ -249,6 +249,69 @@ if(XRT_BUILD_DRIVER_ROKID)
  	list(APPEND ENABLED_HEADSET_DRIVERS rokid)
  endif()
  
@@ -309,6 +309,11 @@ index bd31b3374..747bbfd36 100644
 +		)
 +	if(XRT_FEATURE_SLAM)
 +		target_link_libraries(drv_pico4 PRIVATE aux_tracking)
++	endif()
++	if(XRT_HAVE_SYSTEMD)
++		# The system's sleep from logind (pico4_hmd.c).
++		target_include_directories(drv_pico4 PRIVATE ${SYSTEMD_INCLUDE_DIRS})
++		target_link_libraries(drv_pico4 PRIVATE ${SYSTEMD_LIBRARIES})
 +	endif()
 +	list(APPEND ENABLED_HEADSET_DRIVERS pico4)
 +endif()
