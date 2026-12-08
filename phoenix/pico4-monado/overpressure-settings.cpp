@@ -81,6 +81,10 @@ enum Id
 	kPreset0,
 	kPairLeft = kPreset0 + PICO4_PANEL_PRESETS,
 	kPairRight,
+	kUnpairLeft,
+	kUnpairRight,
+	kUnpairCancel,
+	kUnpairConfirm,
 	kUpdateAction,
 	kFrontClose,
 };
@@ -113,6 +117,8 @@ struct Controllers
 	bool hands_free = false; //!< Pairing started because no controller was there.
 	const char *message = nullptr; //!< a failure's text key
 	int battery[2] = {-1, -1}; //!< each hand's battery level (0-5) while connected, -1 unknown
+	int confirm = 0;   //!< The hand whose Unpair waits for its confirmation: 1 left, 2 right.
+	int unpairing = 0; //!< The hand being unpaired: asked, then the driver's request running.
 };
 
 //! The notice in front of the wearer: its text key, and when it came up (0: none showing).
@@ -598,13 +604,14 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 		if (hand == 2) {
 			row_line(c, kColX + 32, ry, kColW - 64);
 		}
-		chip(c, kController, kColX + 32, ry + 20, 72, on ? kGoodBg : kSurface, on ? kGoodText : kMuted);
-		set(c, kText);
-		pico4_text::line(c, t.our(hand == 1 ? "controller_left_name" : "controller_right_name"), kColX + 128,
-		                 on ? ry + rh / 2 - kBody * 0.62 : ry + 22, 520, kBody, true);
+		const bool confirming = k.confirm == hand, unpairing = k.unpairing == hand;
 		std::string help;
 		if (!k.known) {
 			help = "\xE2\x80\xA6";
+		} else if (unpairing) {
+			help.clear(); // the spinner says it
+		} else if (confirming) {
+			help = t.our("unpair_confirm");
 		} else if (on) {
 			help.clear(); // the pill says it
 		} else if (k.pairing == hand) {
@@ -613,25 +620,54 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 		} else {
 			help = t.our(pico4_pairing_may_listen(paired) ? "status_missing" : "status_paired_away");
 		}
-		const double right = kColX + kColW - 32;
-		// What sits at the row's end, and how wide: the help line takes the rest of the row.
-		const std::string pair = t.our("pair");
-		const bool pairable = k.known && k.pairing == 0 && pico4_pairing_may_listen(paired);
+		chip(c, kController, kColX + 32, ry + 20, 72, on ? kGoodBg : kSurface, on ? kGoodText : kMuted);
+		set(c, kText);
+		pico4_text::line(c, t.our(hand == 1 ? "controller_left_name" : "controller_right_name"), kColX + 128,
+		                 help.empty() ? ry + rh / 2 - kBody * 0.62 : ry + 22, 520, kBody, true);
+		const double right = kColX + kColW - 32, by = ry + (rh - kButtonH) / 2;
+		// What sits at the row's end, and how wide: the help line takes the rest of the row. Pair for a
+		// hand without a paired controller; Unpair for a paired one, connected or away, as PICO OS's
+		// controller details offer it, asked again in the row before the station forgets it.
+		const std::string pair = t.our("pair"), unpair = t.our("unpair"), cancel = t.our("cancel");
+		const std::string connected = t.our("status_connected");
+		const bool idle = k.known && k.pairing == 0 && k.unpairing == 0 && k.confirm == 0;
+		const bool pairable = idle && pico4_pairing_may_listen(paired);
+		const bool unpairable = idle && (on || paired);
 		const double bw = text_width(c, pair, kButtonText, true) + 64;
-		const double end = on ? 0 : k.pairing == hand ? 40 : pairable ? bw : 0;
+		const double uw = text_width(c, unpair, kButtonText, true) + 64;
+		const double cw = text_width(c, cancel, kButtonText, true) + 64;
+		const double pw = on ? text_width(c, connected, 20, true) + 2 * 14 + 18 : 0; // pill()'s width
+		const double end = unpairing || k.pairing == hand ? 40
+		                   : confirming                   ? cw + 16 + uw
+		                   : on                           ? pw + (unpairable ? 16 + uw : 0)
+		                   : pairable                     ? bw
+		                   : unpairable                   ? uw
+		                                                  : 0;
 		set(c, kMuted);
 		pico4_text::line(c, help, kColX + 128, ry + 62, right - (kColX + 128) - (end > 0 ? end + 24 : 0), kSmall, false);
-		if (on) {
-			pill(c, t.our("status_connected"), right, ry + rh / 2, kGood, true);
-		} else if (k.pairing == hand) {
+		if (unpairing || k.pairing == hand) {
 			spinner(c, right - 20, ry + rh / 2, 16, f.now);
+		} else if (confirming) {
+			button(c, f, kUnpairConfirm, right - uw, by, uw, unpair, kPrimaryKind);
+			button(c, f, kUnpairCancel, right - uw - 16 - cw, by, cw, cancel, kSecondary);
+		} else if (on) {
+			pill(c, connected, right, ry + rh / 2, kGood, true);
+			if (unpairable) {
+				button(c, f, hand == 1 ? kUnpairLeft : kUnpairRight, right - pw - 16 - uw, by, uw, unpair, kGhost);
+			}
 		} else if (pairable) {
-			button(c, f, hand == 1 ? kPairLeft : kPairRight, right - bw, ry + (rh - kButtonH) / 2, bw, pair, kSecondary);
+			button(c, f, hand == 1 ? kPairLeft : kPairRight, right - bw, by, bw, pair, kSecondary);
+		} else if (unpairable) {
+			button(c, f, hand == 1 ? kUnpairLeft : kUnpairRight, right - uw, by, uw, unpair, kGhost);
 		}
 	}
 	set(c, kMuted);
 	double y = gy + 2 * rh + 28;
 	y += pico4_text::draw(c, t.our("controllers_both"), kColX + 8, y, kColW - 16, kSmall, false) + 12;
+	if (k.confirm != 0) {
+		// What an Unpair means, while its row asks.
+		y += pico4_text::draw(c, t.our("unpair_note"), kColX + 8, y, kColW - 16, kSmall, false) + 12;
+	}
 	if (k.message != nullptr) {
 		set(c, kBadText);
 		pico4_text::draw(c, t.our(k.message), kColX + 8, y, kColW - 16, kSmall, false);
@@ -1009,6 +1045,11 @@ render(const char *dir, const char *language)
 		s.ctl.left_paired = true;
 		draw_tab(tab, s, t, 0);
 		save(tab, "settings-controllers-paired-away");
+		s.ctl.left = true;
+		s.ctl.right = s.ctl.right_paired = false;
+		s.ctl.confirm = 1;
+		draw_tab(tab, s, t, 0);
+		save(tab, "settings-controllers-unpair-confirm");
 		s.ctl = was;
 	}
 	s.page = PICO4_SETTINGS_UPDATES;
@@ -1155,7 +1196,7 @@ main(int argc, char **argv)
 	const std::string path = presets_path();
 	pico4_panel_presets_load(path.c_str(), l.presets);
 	Front placement;
-	Request status, pair;
+	Request status, pair, unpair;
 	Child dashboard_off; //!< pico4-steamvr-switch closing SteamVR's dashboard for the panel in front
 	bool front_shown = false;
 	Notice shown_notice;
@@ -1236,6 +1277,17 @@ main(int argc, char **argv)
 			}
 			break;
 		case kLensWarning: l.confirmed = !l.confirmed; break;
+		case kUnpairLeft:
+		case kUnpairRight:
+			k.confirm = id == kUnpairLeft ? 1 : 2;
+			k.message = nullptr;
+			break;
+		case kUnpairCancel: k.confirm = 0; break;
+		case kUnpairConfirm:
+			// Sent once no other request holds the driver's socket (the loop).
+			k.unpairing = k.confirm;
+			k.confirm = 0;
+			break;
 		case kPairLeft:
 		case kPairRight:
 			// Only shown for a hand without a paired controller; the status may have changed since.
@@ -1429,9 +1481,34 @@ main(int argc, char **argv)
 			}
 		}
 
+		// An unpair the row confirmed, once no other request holds the driver's socket.
+		if (k.unpairing != 0 && !unpair.active() && !unpair.done && !pair.active() && !status.active()) {
+			const char *hand = k.unpairing == 1 ? "left" : "right";
+			if (unpair.start(std::string("unpair ") + hand)) {
+				printf("overpressure-settings: unpairing the %s controller\n", hand);
+				fflush(stdout);
+			} else {
+				k.unpairing = 0;
+				k.message = "controller_radio";
+				tab_dirty = true;
+			}
+		}
+		if (unpair.poll() && unpair.done) {
+			const bool ok = !unpair.answers.empty() && pico4_pairing_unpaired(unpair.answers.back().c_str());
+			printf("overpressure-settings: %s\n", unpair.answers.empty() ? "unpair: no answer" : unpair.answers.back().c_str());
+			fflush(stdout);
+			if (!ok) {
+				k.message = "controller_unpair_failed";
+			}
+			k.unpairing = 0;
+			unpair.done = false;
+			unpair.answers.clear();
+			next_status = 0; // the new state, now
+			tab_dirty = true;
+		}
 		// The controllers' state from the driver, while no pairing holds its socket; during the setup
 		// only while the tab shows (the setup asks it itself).
-		if (!pair.active() && !status.active() && now >= next_status && (!setup_pending || visible)) {
+		if (!pair.active() && !status.active() && !unpair.active() && now >= next_status && (!setup_pending || visible)) {
 			next_status = now + 2;
 			status.start("status");
 		}
@@ -1593,6 +1670,7 @@ main(int argc, char **argv)
 		usleep(visible || front_shown || shown_notice.key != nullptr ? 16000 : 200000);
 	}
 	pair.finish();
+	unpair.finish();
 	status.finish();
 	cairo_surface_destroy(tab_surface);
 	cairo_surface_destroy(front_surface);

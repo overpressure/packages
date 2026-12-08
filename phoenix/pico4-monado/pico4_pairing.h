@@ -74,6 +74,13 @@ pico4_pairing_answer(const char *answer)
 	return strncmp(answer, "pairing ", 8) == 0 ? 0 : -1;
 }
 
+//! The driver's answer to an unpair ("unpaired left"): whether the station forgot the controller.
+static inline bool
+pico4_pairing_unpaired(const char *answer)
+{
+	return strncmp(answer, "unpaired ", 9) == 0;
+}
+
 /*!
  * The other hand's controller connecting while a pairing listens ("connected right SERIAL"): 1
  * left, 2 right, 0 for any other answer.
