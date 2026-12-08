@@ -52,6 +52,23 @@ main(void)
 	EXPECT(!pico4_settings_rescue(false, true, false, false, 1, 25, PICO4_PAIRING_WAIT_S));
 	EXPECT(!pico4_settings_rescue(false, true, false, false, 0, 5, PICO4_PAIRING_WAIT_S));
 
+	// Notices, as PICO OS's controller service raises them (was left, right, left paired, right paired; now the same).
+	EXPECT(pico4_settings_notice(1, 1, 1, 1, 0, 1, 1, 1) == PICO4_NOTICE_LEFT_GONE);
+	EXPECT(pico4_settings_notice(1, 1, 1, 1, 1, 0, 1, 1) == PICO4_NOTICE_RIGHT_GONE);
+	EXPECT(pico4_settings_notice(1, 0, 1, 1, 0, 0, 1, 1) == PICO4_NOTICE_ALL_GONE);
+	EXPECT(pico4_settings_notice(1, 1, 1, 1, 0, 0, 1, 1) == PICO4_NOTICE_ALL_GONE);
+	// The last paired one unpaired with its own buttons; no notice for an unpaired one that went.
+	EXPECT(pico4_settings_notice(1, 0, 1, 0, 0, 0, 0, 0) == PICO4_NOTICE_UNPAIRED);
+	EXPECT(pico4_settings_notice(0, 0, 0, 0, 0, 0, 0, 0) == PICO4_NOTICE_NONE);
+	EXPECT(pico4_settings_notice(1, 1, 1, 1, 1, 1, 1, 1) == PICO4_NOTICE_NONE);
+	EXPECT(pico4_settings_notice(0, 1, 0, 1, 0, 1, 0, 1) == PICO4_NOTICE_NONE);
+	EXPECT(pico4_settings_notice(0, 0, 1, 1, 1, 0, 1, 1) == PICO4_NOTICE_NONE); // one came back
+	// Battery: the radio's 0-5 from SteamVR's charge; low once, as it reaches 1.
+	EXPECT(pico4_settings_battery_level(true, 0.2f) == 1 && pico4_settings_battery_level(true, 0.8f) == 4);
+	EXPECT(pico4_settings_battery_level(false, 0.2f) == -1 && pico4_settings_battery_level(true, -1.0f) == -1);
+	EXPECT(pico4_settings_battery_low(2, 1) && pico4_settings_battery_low(-1, 1));
+	EXPECT(!pico4_settings_battery_low(1, 1) && !pico4_settings_battery_low(1, 0) && !pico4_settings_battery_low(3, 2));
+
 	// The updater's status, as overpressure-update status prints it (json.dumps, indent 1, keys sorted, ASCII).
 	struct pico4_updates u;
 	EXPECT(pico4_updates_parse("{\n \"available\": {\n  \"bytes\": 10240,\n  \"notes\": \"Changes\\n- \\\"fast\\\" \\u00fcber \\u20ac \\ud83d\\ude00\",\n"

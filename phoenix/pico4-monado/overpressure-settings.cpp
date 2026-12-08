@@ -112,6 +112,14 @@ struct Controllers
 	int last_hands_free = 0;
 	bool hands_free = false; //!< Pairing started because no controller was there.
 	const char *message = nullptr; //!< a failure's text key
+	int battery[2] = {-1, -1}; //!< each hand's battery level (0-5) while connected, -1 unknown
+};
+
+//! The notice in front of the wearer: its text key, and when it came up (0: none showing).
+struct Notice
+{
+	const char *key = nullptr;
+	double at = 0;
 };
 
 //! A program run beside the loop: its output read as it comes, its end found without waiting.
@@ -871,6 +879,38 @@ draw_front(cairo_surface_t *surface, State &s, const Texts &t, double now)
 	cairo_surface_flush(surface);
 }
 
+//! A notice in front of the wearer, as PICO OS's: a controller's icon and one short text.
+void
+draw_notice(cairo_surface_t *surface, const char *key, const Texts &t)
+{
+	cairo_t *c = cairo_create(surface);
+	struct pico4_hits none;
+	pico4_hits_clear(&none);
+	Frame f{PICO4_NOTICE_W, PICO4_NOTICE_H, &none, PICO4_HIT_NONE, PICO4_HIT_NONE, 0};
+	background(c, f, t.rtl());
+	const double chip_size = 96, x = 40 + chip_size + 32, w = f.w - x - 40;
+	chip(c, kController, 40, (f.h - chip_size) / 2, chip_size, kSurface, kBlue, true);
+	const std::string text = t.our(key);
+	const double size = 30, h = pico4_text::draw(c, text, x, 0, w, size, false, pico4_text::kStart, true);
+	set(c, kText);
+	pico4_text::draw(c, text, x, (f.h - h) / 2, w, size, false);
+	cairo_destroy(c);
+	cairo_surface_flush(surface);
+}
+
+//! A notice's text key.
+const char *
+notice_key(enum pico4_notice n)
+{
+	switch (n) {
+	case PICO4_NOTICE_LEFT_GONE: return "notice_left_gone";
+	case PICO4_NOTICE_RIGHT_GONE: return "notice_right_gone";
+	case PICO4_NOTICE_ALL_GONE: return "notice_all_gone";
+	case PICO4_NOTICE_UNPAIRED: return "notice_unpaired";
+	default: return nullptr;
+	}
+}
+
 //! The tab's icon: the lens distance's chip on the panel's background.
 void
 draw_thumbnail(cairo_surface_t *surface)
@@ -987,6 +1027,12 @@ render(const char *dir, const char *language)
 	s.ctl.pairing = 2;
 	draw_front(front, s, t, 0.5);
 	save(front, "settings-front-pairing-right");
+	cairo_surface_t *notice = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_NOTICE_W, PICO4_NOTICE_H);
+	for (const char *key : {"notice_left_gone", "notice_all_gone", "notice_unpaired", "notice_battery_right"}) {
+		draw_notice(notice, key, t);
+		save(notice, (std::string("settings-") + key).c_str());
+	}
+	cairo_surface_destroy(notice);
 	cairo_surface_destroy(tab);
 	cairo_surface_destroy(front);
 	return r;
@@ -1022,10 +1068,11 @@ main(int argc, char **argv)
 		}
 		texts.load(language);
 	}
-	vr::VROverlayHandle_t tab, thumbnail, front;
+	vr::VROverlayHandle_t tab, thumbnail, front, notice;
 	if (overlay->CreateDashboardOverlay("overpressure.settings", texts.our("settings_title").c_str(), &tab, &thumbnail) !=
 	        vr::VROverlayError_None ||
-	    overlay->CreateOverlay("overpressure.settings.controllers", "Overpressure controllers", &front) != vr::VROverlayError_None) {
+	    overlay->CreateOverlay("overpressure.settings.controllers", "Overpressure controllers", &front) != vr::VROverlayError_None ||
+	    overlay->CreateOverlay("overpressure.settings.notice", "Overpressure notice", &notice) != vr::VROverlayError_None) {
 		fprintf(stderr, "overpressure-settings: no overlays\n");
 		return 1;
 	}
@@ -1043,14 +1090,23 @@ main(int argc, char **argv)
 	// The laser reaches the panel outside the dashboard too, and it is drawn over Steam's window.
 	overlay->SetOverlayFlag(front, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, true);
 	overlay->SetOverlaySortOrder(front, 100);
+	// The notice: in front of the eyes and every panel, over all of them, it moves with the head while it shows.
+	overlay->SetOverlayWidthInMeters(notice, PICO4_NOTICE_M);
+	overlay->SetOverlaySortOrder(notice, 101);
+	{
+		vr::HmdMatrix34_t m = {{{1, 0, 0, 0}, {0, 1, 0, -PICO4_NOTICE_BELOW_M}, {0, 0, 1, -PICO4_NOTICE_DISTANCE_M}}};
+		overlay->SetOverlayTransformTrackedDeviceRelative(notice, vr::k_unTrackedDeviceIndex_Hmd, &m);
+	}
 
 	cairo_surface_t *tab_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_SETTINGS_W, PICO4_SETTINGS_H);
 	cairo_surface_t *front_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_FRONT_W, PICO4_FRONT_H);
+	cairo_surface_t *notice_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, PICO4_NOTICE_W, PICO4_NOTICE_H);
 	Gpu gpu;
-	Texture tab_texture, front_texture, thumbnail_texture;
+	Texture tab_texture, front_texture, thumbnail_texture, notice_texture;
 	if (!gpu_create(gpu, vrs.compositor, "overpressure-settings") || !texture_create(gpu, thumbnail_texture, 256, 256) ||
 	    !texture_create(gpu, tab_texture, PICO4_SETTINGS_W, PICO4_SETTINGS_H) ||
-	    !texture_create(gpu, front_texture, PICO4_FRONT_W, PICO4_FRONT_H)) {
+	    !texture_create(gpu, front_texture, PICO4_FRONT_W, PICO4_FRONT_H) ||
+	    !texture_create(gpu, notice_texture, PICO4_NOTICE_W, PICO4_NOTICE_H)) {
 		fprintf(stderr, "overpressure-settings: no Vulkan textures\n");
 		return 1;
 	}
@@ -1078,6 +1134,19 @@ main(int argc, char **argv)
 	Request status, pair;
 	Child dashboard_off; //!< pico4-steamvr-switch closing SteamVR's dashboard for the panel in front
 	bool front_shown = false;
+	Notice shown_notice;
+	//! Show the notice @p key (a text key) for PICO4_NOTICE_S, in place of one showing.
+	auto show_notice = [&](const char *key, double now) {
+		draw_notice(notice_surface, key, texts);
+		if (!texture_show(gpu, notice_texture, notice_surface, overlay, notice)) {
+			fprintf(stderr, "overpressure-settings: image not accepted\n");
+			return;
+		}
+		overlay->ShowOverlay(notice);
+		shown_notice = {key, now};
+		printf("overpressure-settings: notice %s\n", key);
+		fflush(stdout);
+	};
 	bool setup_pending = true; //!< the first-run setup still to come or running: it pairs itself
 	// The controllers' time to reconnect by themselves runs from the start and again from each wake:
 	// the driver powers their radio off while the system sleeps (pico4_hmd.c).
@@ -1344,12 +1413,38 @@ main(int argc, char **argv)
 				if (!k.known || left != k.left || right != k.right) {
 					tab_dirty = front_dirty = true;
 				}
+				// A controller gone, as PICO OS tells it: not while the setup pairs, and not for the
+				// controllers' radio having slept with the system (they reconnect by themselves then).
+				const enum pico4_notice n =
+				    k.known ? pico4_settings_notice(k.left, k.right, k.left_paired, k.right_paired, left, right,
+				                                    left_paired, right_paired)
+				            : PICO4_NOTICE_NONE;
+				if (n != PICO4_NOTICE_NONE && !setup_pending &&
+				    (n == PICO4_NOTICE_UNPAIRED || now - reconnect_from >= PICO4_PAIRING_WAIT_S)) {
+					show_notice(notice_key(n), now);
+				}
 				k.known = true;
 				k.left = left;
 				k.right = right;
 				k.left_paired = left_paired;
 				k.right_paired = right_paired;
 				status_fresh = true;
+				// A battery low, as PICO OS warns: once as it reaches level 1 (SteamVR has it from the driver).
+				for (int i = 0; i < 2; i++) {
+					const bool connected = i == 0 ? left : right;
+					const vr::TrackedDeviceIndex_t d = system->GetTrackedDeviceIndexForControllerRole(
+					    i == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+					vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
+					const bool has = connected && d != vr::k_unTrackedDeviceIndexInvalid &&
+					                 system->GetBoolTrackedDeviceProperty(d, vr::Prop_DeviceProvidesBatteryStatus_Bool, &pe) &&
+					                 pe == vr::TrackedProp_Success;
+					const float charge = has ? system->GetFloatTrackedDeviceProperty(d, vr::Prop_DeviceBatteryPercentage_Float, &pe) : -1;
+					const int level = pico4_settings_battery_level(has && pe == vr::TrackedProp_Success, charge);
+					if (!setup_pending && pico4_settings_battery_low(k.battery[i], level)) {
+						show_notice(i == 0 ? "notice_battery_left" : "notice_battery_right", now);
+					}
+					k.battery[i] = level;
+				}
 			}
 			status.answers.clear();
 		}
@@ -1407,6 +1502,10 @@ main(int argc, char **argv)
 		if (front_shown) {
 			placement.follow(overlay, system, front, now);
 		}
+		if (shown_notice.key != nullptr && now - shown_notice.at >= PICO4_NOTICE_S) {
+			overlay->HideOverlay(notice);
+			shown_notice = {};
+		}
 
 		// The updater: its status every second while the updates page or the home shows, and a step's start.
 		if (up.starter.poll()) {
@@ -1462,12 +1561,14 @@ main(int argc, char **argv)
 			}
 			front_dirty = false;
 		}
-		usleep(visible || front_shown ? 16000 : 200000);
+		usleep(visible || front_shown || shown_notice.key != nullptr ? 16000 : 200000);
 	}
 	pair.finish();
 	status.finish();
 	cairo_surface_destroy(tab_surface);
 	cairo_surface_destroy(front_surface);
+	cairo_surface_destroy(notice_surface);
+	overlay->DestroyOverlay(notice);
 	overlay->DestroyOverlay(front);
 	overlay->DestroyOverlay(tab);
 	vrs.shutdown();

@@ -19,7 +19,7 @@
 # overlays (Overpressure Settings' dashboard tab, the first-run setup).
 pkgname=pico4-monado
 pkgver=25.1.0
-pkgrel=29
+pkgrel=35
 arch=(aarch64)
 url="https://monado.freedesktop.org"
 license=(BSL-1.0)
@@ -36,7 +36,7 @@ source=("monado::git+https://gitlab.freedesktop.org/monado/monado.git#commit=$_c
         monado-steamvr-presence.patch monado-steamvr-camera.patch monado-steamvr-room.patch
         monado-steamvr-pico-controller.patch monado-steamvr-roomview-mesh.patch monado-steamvr-floor.patch
         monado-steamvr-frame-rates.patch monado-steamvr-lenses-standby.patch monado-steamvr-brightness.patch
-        monado-steamvr-hidden-area.patch
+        monado-steamvr-hidden-area.patch monado-steamvr-head-control.patch
         pico4_interface.h pico4_hmd.c pico4_ssc.h pico4_ssc.c test_pico4_ssc.c
         pico4_lens.h pico4_lens.c pico4_ipd.h pico4_ipd.c test_pico4_lens.c
         pico4_cam.h pico4_cam.c pico4_station.h pico4_station.c pico4_tcam.h pico4_tcam.c
@@ -56,7 +56,8 @@ source=("monado::git+https://gitlab.freedesktop.org/monado/monado.git#commit=$_c
         pico4-ctrack-replay.cpp pico4_ctrack.h pico4_ctrack.cpp pico4_ctrack_calib.hpp pico4_ctrack_calib.cpp
         pico4_ctrack_runner.hpp pico4_ctrack_runner.cpp test_pico4_ctrack_runner.cpp test_pico4_ctrack_world.hpp
         pico4_aimgrip.h test_pico4_aimgrip.c
-        pico4-vrcompositor-bindings.json pico4-controller-profile.json pico4-vrlink-bindings.json)
+        pico4-vrcompositor-bindings.json pico4-controller-profile.json pico4-vrlink-bindings.json
+        pico4-hmd-profile.json pico4-hmd-vrcompositor-bindings.json)
 sha256sums=(SKIP
             '1d51670df108520c006997f9d828db098b240738e9362eecbc4bb8ae7fa46fda'
             'f04b9832c6634909ea5015c942e10aa2780d2d217bbf1b20acd52673f2cefe3f'
@@ -74,8 +75,9 @@ sha256sums=(SKIP
             '4ea7235b043e92d3ccb9a21277868a7afb2d8963a03d93a1623de8681a136ac6'
             'a32fd915079777a172288a3390844a1737450b411c6bb57e7ee6a1d90e6c160c'
             'f4879d63af4881617de66541144ee8f2ea72a59adb6dce11069071c8cb1576b0'
-            '5d0a813ba752a107ff51c369c71b47b110afbf5e75b5a784edf7fb0b2362f45b'
-            'cb5935a8e28d6c62aef0fa75e52ca668f2eab600d3d3af74e44d250d54678f1f'
+            'c4217e653073a4786518534b976c09d41b7420130efd4f00c26a75a3669de0e6'
+            'bc00b36245646fd11fbfc4b2f2c16d986ad1b81d1cbe835ce8f28038d9ca52ea'
+            'c78e346dfeb0581158ecec18bbd43a1649a6d548a115360ad2241c528276644c'
             '44160658b28ea1bb24c6c2fc9f378fba14ffe6b1ae4ae2e8b9cbbb44c5ce96ac'
             '5a5317c24d19d91ac502707d6fa8e391d4ba7e1c93875bc8b4f77f14bb84a712'
             '3d3a356292827bde4644810731386f366e4f2afa029ee36fec9ecc1db4692363'
@@ -86,8 +88,8 @@ sha256sums=(SKIP
             '6887576bd9d74748901466bff97bc318970b99ca1ceff7db98bc0b8a5d9482f4'
             '787136e02024254b355d1aae427799c206456307040ecc29d543962179364a96'
             '732a6738b8e89063d247c820f0fdf6de7be2b2b9435e751886450474ffa7a2d0'
-            '0225008652893c8c85da1f52b5445a3ca9ec8f67100b9fd7d6e7cc5b595b47e2'
-            '3dafc7a0e69effd70a562c267988ce88ab0f3ed143bc4366a9017641d4c289e0'
+            '57c1085d120c69b379f37a9ee56929ebee76091d03317aab21de740e0758ecab'
+            'ad45ba3b6b3048547647e301fd911c8cecddf857b44f9bdb875d0eefd426ad0c'
             '46147c0c7d2013e76e4168479651813f462a9ee89e0ba3606427576b24099443'
             '723538607265c89266e50d5a301aabfcdf80b695088f0b73256364638bb83330'
             'c9aed4ebbe10c87232c89dbd3299072bf311e50ebdc33d0c474ae302106e1900'
@@ -96,9 +98,9 @@ sha256sums=(SKIP
             'e160944ec154fa5caf43d2177396656c8561d1739df07510ce75c3b8ddafa3b3'
             '07e474ecbbb1e3a629735c123fe83cb1c9ca7c4dedf34392e1f99e06bdbf37c2'
             'de4add87e8b087f7e1edfaa0212b052b435e94fde9cce0a28e8e410bcfeb6264'
-            '524c9919861b9ef56ec5918a0ffeccf9846e6ee03d0044411a5a88fa914371a1'
-            'ef23e79e1f1bc200a097842deabe213c4b28eb1454d54ec22f0bed3feeb365af'
-            '0fe74dbd8f72c6e0763952a3e602771aa4d3c4b9c84871909fb4355d9b3b3756'
+            '2b62d8ffb21a8f89c6213047b02f29fe0e8141ddc9fa7cb40e283a66ecc3fa20'
+            '4cb0b949a4586b1cf074d8b00822c8d83c0a9351e6a679befe80e7f256632f1e'
+            'd2ecd8be53dc16d17eb38bd928d74ced3a44842aba2e75940531e6a9f1270dfe'
             '5de0ee2644228fb1eec5d13577a5d15e41c2e90f9b6c3d958815f21ce42d4d58'
             'aed57ba94e98f8d8d0862a72231ce2f81f1343a3376f7c38537be5ea16890dfd'
             '74c79c1c36eb1a77c3d44f246d823741c721a0e787861021ff1c697a10a63bde'
@@ -112,18 +114,18 @@ sha256sums=(SKIP
             'ccb6d333b26d172ac07fc2de3234883afccb2ae5ce0419cf3b067fe971d12372'
             '9785bd99b363cb9542801ef79ef2ceff49fa152954a8d513c9222466e4b5e5d3'
             '374bd56d373143725b3a6db79f284a40350a1017eb631f63d4e8d3cd41ef20b2'
-            '88f2c74f8fb72878f7ba98d5c5007e6c639fe8ef7a078a546c1101e5b48c26ca'
+            '205538685544275879b180642855498e3eb8999e0aa99d595310f6c052a8a38e'
             'cc727edbad724f50656255313d81ebc56dc6c168bbe05f10f8c57cfecd3829a4'
             '38c87d7697715018eabd3218c898dbb35fe0c5381e4b6517749700af6f0826e8'
             '326f69bb000ea61891d3303fe203589acdf338d4074769c05e85d8440dddd6fc'
             'f45d76a543f622df7d8f67d7c8e541675832b80c1076afeed3499ecd06aba7f2'
             'd573cc225562750c4003cab1c47ce52deddd58bc61a36f10c6d6f14086821f47'
             'b229c53f03c67e4de8e30651f861deec6fd0140c8946d308402f00ca80cc356e'
-            '7bd223f649e624011dd36eee6e0b8921abb029beb5060849a1acb022baaca3d9'
-            'a52d561a66f774bfab2183f626d1eca003e69e40d5b1ef98a5e8fc2b1e4c4377'
+            '779d1f8e4a3601d7dd92734f62f704c58157140b7e2a8f0757243cc1eefc1956'
+            '4b7afa843f208e777e6ae98a3ea31a7c2b8b72981738bb8126788be4ef972a12'
             '3b5723d2dfee9343828f49228ccaaf490205e2588bb02b39d5171b5d7299b619'
             '85c59e96fa7aff425f05c3129679c707a324de9ff7870d11b977e2439c2c6463'
-            'c41284c14149e020b4c89d3aac90c700c8b5c3d98e489f0b5d0cf30130b3fc97'
+            '7ffa3adc9e05357020dd4fded64912dcf82170415ae9c8b6888c12d97be973d0'
             '4d65eeb635e98fb994fecf8cd5448e754c97c598eacea86852fb8930eaaadd08'
             '6f9e6b63f008118305f60253257bcbf28354594e84b7bd8fa3b5ca33dcd11872'
             '6168eaa35df0d363fbd7b5b86fca92b2aa63c2c06979932cf03a9531279773cc'
@@ -159,7 +161,9 @@ sha256sums=(SKIP
             '8eb1c38608f42ccf3599b731dbf4ae30c0deadbce6d715569f919e204e9bf3de'
             '0513bc1a180d8aa21a19126b6ab443a011923d3bc954e0cd574b80ee0e182f5e'
             'd7ae4e0dff778e2627f4de663781f1c610fcc3d3b2002fc3363e3ca66766138c'
-            '2a789ddf06894ec402ab73fb3cefbfdfadfe8d58d8fd20b2488c566d430fa170')
+            '2a789ddf06894ec402ab73fb3cefbfdfadfe8d58d8fd20b2488c566d430fa170'
+            '23b048ebed45a51fae7e2857c6e0ebe47bda825225a840f529ec2ac7ffae8d2c'
+            '901b7fbf86b028e162b2677d84284cae8b581173c505a26142272916ca50bbde')
 
 prepare() {
   patch -d monado -p1 < monado-pico4-driver.patch
@@ -186,6 +190,9 @@ prepare() {
   patch -d monado -p1 < monado-steamvr-brightness.patch
   # SteamVR's hidden area meshes: what the lenses never show of an eye's picture, as PICO OS masks it.
   patch -d monado -p1 < monado-steamvr-hidden-area.patch
+  # Headset control: the headset's volume keys as its inputs, the dashboard pointing with the head,
+  # and a controller gone from the radio disconnected in SteamVR.
+  patch -d monado -p1 < monado-steamvr-head-control.patch
 }
 
 build() {
@@ -302,6 +309,9 @@ package() {
   # The controllers are SteamVR's pico_controller (monado-steamvr-pico-controller.patch); its
   # remapping of other controllers' bindings is SteamVR's own file.
   install -Dm644 pico4-controller-profile.json "$input/pico4_controller_profile.json"
+  # The headset's own, as the Frame's: its volume keys, and the dashboard's head pointer.
+  install -Dm644 pico4-hmd-profile.json "$input/pico4_hmd_profile.json"
+  install -Dm644 pico4-hmd-vrcompositor-bindings.json "$input/pico4_hmd_vrcompositor_bindings.json"
   ln -s /opt/steamvr/resources/input/default_pico_controller_remapping.json "$input/default_pico_controller_remapping.json"
   install -Dm755 overpressure-settings pico4-onboarding pico4-steamvr-switch -t "$pkgdir/usr/bin"
   install -Dm644 pico4-onboarding.strings "$pkgdir/usr/share/pico4/onboarding.strings"
