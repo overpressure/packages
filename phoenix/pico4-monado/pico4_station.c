@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/spi/spidev.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -37,6 +38,7 @@
 #define NOTIFY_STREAM 0x01   //!< A5 01: streamed data, not acknowledged.
 #define NOTIFY_CONNECT 0x02  //!< A5 02: a controller connected (repeated a few times).
 #define NOTIFY_DISCONNECT 0x03 //!< A5 03: a controller disconnected.
+#define NOTIFY_UNBOND 0x05   //!< A5 05: a controller unpaired with its own buttons (byte 2 the hand).
 #define NOTIFY_ANNOUNCE 0x06 //!< A5 06: the station announces itself after power-on.
 #define NOTIFY_STILL 0x0A    //!< A5 0A: a controller entered (byte 3 0) or left (1) still mode.
 #define STILL_COUNT 0x00     //!< Still command ops: count towards still mode, stop counting.
@@ -90,6 +92,7 @@ struct pico4_station
 	unsigned para_index;
 	//! Connection state per hand (index hand - 1).
 	struct pico4_station_controller controllers[2];
+	char *paired_path; //!< The record of the paired hands, NULL for none.
 	/*!
 	 * Still mode per hand, as the stock service keeps it: the state (0 not still, 1 counting,
 	 * 2 in still mode) and whether still mode is wanted (counting or in it), which holds the
@@ -394,6 +397,50 @@ send_cmd(struct pico4_station *st, uint8_t cmd, const uint8_t *payload, size_t s
 	return send_frame(st, f);
 }
 
+unsigned
+pico4_station_parse_paired(const char *text)
+{
+	unsigned hands = 0;
+	for (const char *p = text; p != NULL && *p != '\0';) {
+		const char *end = strchr(p, '\n');
+		size_t n = end != NULL ? (size_t)(end - p) : strlen(p);
+		if (n == 4 && strncmp(p, "left", 4) == 0) {
+			hands |= 1;
+		} else if (n == 5 && strncmp(p, "right", 5) == 0) {
+			hands |= 2;
+		}
+		p = end != NULL ? end + 1 : NULL;
+	}
+	return hands;
+}
+
+//! A hand (index hand - 1) paired or not; a change goes to the record. Called with the lock held.
+static void
+set_paired(struct pico4_station *st, int i, bool paired)
+{
+	if (st->controllers[i].paired == paired) {
+		return;
+	}
+	st->controllers[i].paired = paired;
+	if (st->paired_path == NULL) {
+		return;
+	}
+	char tmp[PATH_MAX];
+	if (snprintf(tmp, sizeof(tmp), "%s.new", st->paired_path) >= (int)sizeof(tmp)) {
+		return;
+	}
+	FILE *f = fopen(tmp, "we");
+	if (f == NULL) {
+		return;
+	}
+	fprintf(f, "%s%s", st->controllers[0].paired ? "left\n" : "", st->controllers[1].paired ? "right\n" : "");
+	if (fclose(f) == 0) {
+		rename(tmp, st->paired_path);
+	} else {
+		unlink(tmp);
+	}
+}
+
 //! One frame within @p timeout_ms: 1 handled, 0 none, negative errno.
 static int
 read_one(struct pico4_station *st, int timeout_ms)
@@ -440,6 +487,11 @@ read_one(struct pico4_station *st, int timeout_ms)
 			st->controllers[i].still_left++;
 		}
 	}
+	if (f[0] == HEADER_NOTIFY && f[1] == NOTIFY_UNBOND &&
+	    (f[2] == PICO4_STATION_HAND_LEFT || f[2] == PICO4_STATION_HAND_RIGHT)) {
+		st->controllers[f[2] - 1].connected = false;
+		set_paired(st, f[2] - 1, false);
+	}
 	if (f[0] == HEADER_REPLY && f[1] == TARGET_STATION &&
 	    (f[2] == PICO4_STATION_PAIR || f[2] == PICO4_STATION_UNPAIR || f[2] == PICO4_STATION_PAIR_STOP)) {
 		st->pair_cmd = f[2];
@@ -465,7 +517,9 @@ read_one(struct pico4_station *st, int timeout_ms)
 			info.connects = s->connects;
 			info.still_entered = s->still_entered;
 			info.still_left = s->still_left;
+			info.paired = s->paired;
 			*s = info;
+			set_paired(st, hand - 1, true);
 			// Every connect starts out of still mode, as the stock service clears it.
 			st->still_state[hand - 1] = 0;
 			st->still_wanted[hand - 1] = false;
@@ -516,6 +570,7 @@ pico4_station_close(struct pico4_station *st)
 	if (st != NULL) {
 		close(st->fd);
 		pthread_mutex_destroy(&st->lock);
+		free(st->paired_path);
 		free(st);
 	}
 }
@@ -823,6 +878,34 @@ pico4_station_camera_stop(struct pico4_station *st)
 	return r;
 }
 
+int
+pico4_station_keep_paired(struct pico4_station *st, const char *path)
+{
+	char *copy = strdup(path);
+	if (copy == NULL) {
+		return -ENOMEM;
+	}
+	char text[64] = "";
+	int r = 0;
+	FILE *f = fopen(path, "re");
+	if (f != NULL) {
+		size_t n = fread(text, 1, sizeof(text) - 1, f);
+		text[n] = '\0';
+		r = ferror(f) ? -EIO : 0;
+		fclose(f);
+	} else if (errno != ENOENT) {
+		r = -errno;
+	}
+	const unsigned hands = pico4_station_parse_paired(text);
+	pthread_mutex_lock(&st->lock);
+	free(st->paired_path);
+	st->paired_path = copy;
+	st->controllers[0].paired = st->controllers[0].paired || (hands & 1) != 0;
+	st->controllers[1].paired = st->controllers[1].paired || (hands & 2) != 0;
+	pthread_mutex_unlock(&st->lock);
+	return r;
+}
+
 void
 pico4_station_get_controller(struct pico4_station *st,
                              enum pico4_station_hand hand,
@@ -906,6 +989,9 @@ pico4_station_pairing(struct pico4_station *st, enum pico4_station_pairing op, e
 	}
 	if (r == 0) {
 		r = st->pair_cmd != (int)op ? -ETIMEDOUT : st->pair_status == 1 ? 0 : -EIO;
+	}
+	if (r == 0 && op == PICO4_STATION_UNPAIR) {
+		set_paired(st, hand - 1, false);
 	}
 	pthread_mutex_unlock(&st->lock);
 	return r;
@@ -1164,9 +1250,10 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 		struct pico4_station_controller left, right;
 		c->ops.get_controller(c->ops.ctx, PICO4_STATION_HAND_LEFT, &left);
 		c->ops.get_controller(c->ops.ctx, PICO4_STATION_HAND_RIGHT, &right);
-		snprintf(line, sizeof(line), "left %s%s%s\nright %s%s%s", left.connected ? "connected" : "disconnected",
-		         left.connected ? " " : "", left.connected ? left.serial : "",
-		         right.connected ? "connected" : "disconnected", right.connected ? " " : "",
+		snprintf(line, sizeof(line), "left %s%s\nright %s%s",
+		         left.connected ? "connected " : left.paired ? "disconnected paired" : "disconnected",
+		         left.connected ? left.serial : "",
+		         right.connected ? "connected " : right.paired ? "disconnected paired" : "disconnected",
 		         right.connected ? right.serial : "");
 	} else if (req.kind == PICO4_STATION_REQUEST_UNPAIR) {
 		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_UNPAIR, req.hand);

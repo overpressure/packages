@@ -195,6 +195,7 @@ struct State
 	bool shown = false;     //!< The panel in front of the wearer.
 	bool known = false;     //!< The driver answered a status.
 	bool left = false, right = false;
+	bool left_paired = false, right_paired = false; //!< connected, or paired but away
 	int pairing = 0;        //!< The hand being paired: 1 left, 2 right.
 	double pairing_at = 0;  //!< when the station began to listen
 	int last_hands_free = 0;
@@ -1441,12 +1442,15 @@ main(int argc, char **argv)
 			status.start("status");
 		}
 		if (status.poll() && status.done) {
-			bool left, right;
-			if (!status.answers.empty() && pico4_pairing_parse_status(status.answers[0].c_str(), &left, &right)) {
+			bool left, right, left_paired, right_paired;
+			if (!status.answers.empty() && pico4_pairing_parse_status(status.answers[0].c_str(), &left, &right,
+			                                                          &left_paired, &right_paired)) {
 				dirty = dirty || !s.known || left != s.left || right != s.right;
 				s.known = true;
 				s.left = left;
 				s.right = right;
+				s.left_paired = left_paired;
+				s.right_paired = right_paired;
 				status_fresh = true;
 			}
 			status.answers.clear();
@@ -1471,16 +1475,20 @@ main(int argc, char **argv)
 			next_status = 0; // the new state, now
 			dirty = true;
 		}
-		// The pairing page listens by itself, hand after hand, until both are there; elsewhere, with no
-		// controller left (switched off meanwhile), nothing can point at the panel: back to it.
+		// The pairing page listens by itself, hand after hand, until both are there (a paired controller
+		// away is waited for: a listening would make the station forget it); elsewhere, with no controller left
+		// (switched off meanwhile), nothing can point at the panel: back to it.
 		if (u.active && s.known && status_fresh && s.pairing == 0 && !pair.active() && !(s.left && s.right) &&
 		    now >= next_pair_try) {
 			if (u.page == PICO4_SETUP_CONTROLLERS) {
-				int hand = pico4_pairing_missing(s.left, s.right);
-				if (hand == 0) {
-					hand = s.last_hands_free = pico4_pairing_hands_free(false, false, s.last_hands_free);
+				const int hand =
+				    pico4_pairing_hands_free(!s.left && pico4_pairing_may_listen(s.left_paired),
+				                             !s.right && pico4_pairing_may_listen(s.right_paired),
+				                             s.last_hands_free);
+				if (hand != 0) {
+					s.last_hands_free = hand;
+					start_pairing(hand);
 				}
-				start_pairing(hand);
 			} else if (!s.left && !s.right) {
 				enter(PICO4_SETUP_CONTROLLERS);
 			}

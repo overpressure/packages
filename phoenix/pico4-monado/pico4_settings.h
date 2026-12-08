@@ -40,7 +40,7 @@ enum pico4_settings_page
  * hands-free: no controller connected (as far as the driver said) and no pairing running, the
  * setup over (it pairs itself while it runs) and the controllers given @p wait_s since the start
  * or the last wake (@p since) to reconnect by themselves. A pairing started meanwhile would turn
- * away the controller that reconnects.
+ * away the controller that reconnects. It listens only for a hand pico4_pairing_hands_free gives.
  */
 static inline bool
 pico4_settings_rescue(bool setup_pending, bool known, bool left, bool right, int pairing, double since, double wait_s)

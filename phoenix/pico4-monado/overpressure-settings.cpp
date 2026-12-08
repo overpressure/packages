@@ -106,6 +106,7 @@ struct Controllers
 {
 	bool known = false; //!< The driver answered a status.
 	bool left = false, right = false;
+	bool left_paired = false, right_paired = false; //!< connected, or paired but away
 	int pairing = 0; //!< The hand being paired: 1 left, 2 right.
 	double pairing_at = 0;
 	int last_hands_free = 0;
@@ -1075,6 +1076,7 @@ main(int argc, char **argv)
 	pico4_panel_presets_load(path.c_str(), l.presets);
 	Front placement;
 	Request status, pair;
+	Child dashboard_off; //!< pico4-steamvr-switch closing SteamVR's dashboard for the panel in front
 	bool front_shown = false;
 	bool setup_pending = true; //!< the first-run setup still to come or running: it pairs itself
 	// The controllers' time to reconnect by themselves runs from the start and again from each wake:
@@ -1336,14 +1338,17 @@ main(int argc, char **argv)
 			status.start("status");
 		}
 		if (status.poll() && status.done) {
-			bool left, right;
-			if (!status.answers.empty() && pico4_pairing_parse_status(status.answers[0].c_str(), &left, &right)) {
+			bool left, right, left_paired, right_paired;
+			if (!status.answers.empty() && pico4_pairing_parse_status(status.answers[0].c_str(), &left, &right,
+			                                                          &left_paired, &right_paired)) {
 				if (!k.known || left != k.left || right != k.right) {
 					tab_dirty = front_dirty = true;
 				}
 				k.known = true;
 				k.left = left;
 				k.right = right;
+				k.left_paired = left_paired;
+				k.right_paired = right_paired;
 				status_fresh = true;
 			}
 			status.answers.clear();
@@ -1370,12 +1375,27 @@ main(int argc, char **argv)
 			next_status = 0; // the new state, now
 			tab_dirty = front_dirty = true;
 		}
-		// Hands-free pairing: nothing can point at a panel while no controller is there.
-		if (status_fresh && pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - reconnect_from, PICO4_PAIRING_WAIT_S)) {
+		// Hands-free pairing: nothing can point at a panel while no controller is there. A paired
+		// controller away (battery out, asleep) is waited for: a listening would make the station forget it.
+		const int free_hand =
+		    pico4_pairing_hands_free(!k.left && pico4_pairing_may_listen(k.left_paired),
+		                             !k.right && pico4_pairing_may_listen(k.right_paired),
+		                             k.last_hands_free);
+		if (status_fresh && free_hand != 0 &&
+		    pico4_settings_rescue(setup_pending, k.known, k.left, k.right, k.pairing, now - reconnect_from,
+		                          PICO4_PAIRING_WAIT_S)) {
 			show_front(true);
-			k.last_hands_free = pico4_pairing_hands_free(false, false, k.last_hands_free);
-			start_pairing(k.last_hands_free, true);
+			k.last_hands_free = free_hand;
+			start_pairing(free_hand, true);
+			// SteamVR's dashboard (Steam's home) hides the panel, and nothing can point at it now:
+			// closed, as the setup closes it for its own panel.
+			static const char *const close_dashboard[] = {"pico4-steamvr-switch", "dashboard", "off", nullptr};
+			if (overlay->IsDashboardVisible() && dashboard_off.pid <= 0 && dashboard_off.start(close_dashboard, false)) {
+				printf("overpressure-settings: SteamVR's dashboard closed for the controllers in front\n");
+				fflush(stdout);
+			}
 		}
+		dashboard_off.poll();
 		// Both there: the panel in front goes after a moment.
 		if (front_shown && k.left && k.right) {
 			if (both_since == 0) {

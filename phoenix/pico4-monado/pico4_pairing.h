@@ -36,24 +36,29 @@ pico4_pairing_oobe_done(const char *vdf)
 }
 
 /*!
- * The controller to pair hands-free: with no controller connected the laser cannot reach a
- * panel, so the station listens for one hand after the other. 1 left, 2 right, 0 none (a
- * controller is connected). @p last is the hand tried last (0 none yet).
+ * Whether the pairing may listen hands-free for a hand whose controller is missing: only when no
+ * controller of that hand is paired. A listening makes the station forget the controller paired to
+ * its hand, so a paired one that is away (battery out, asleep) is waited for, never listened for:
+ * as on PICO OS, which pairs only a hand without a paired controller, and only when asked.
  */
-static inline int
-pico4_pairing_hands_free(bool left, bool right, int last)
+static inline bool
+pico4_pairing_may_listen(bool paired)
 {
-	if (left || right) {
-		return 0;
-	}
-	return last == 1 ? 2 : 1;
+	return !paired;
 }
 
-//! The controller a Pair button pairs: the missing one when the other one points; 0 for none.
+/*!
+ * The controller to pair hands-free, among the hands that may be listened for (missing, and
+ * pico4_pairing_may_listen): with no controller to point with, the station listens for one hand
+ * after the other. 1 left, 2 right, 0 none. @p last is the hand tried last (0 none yet).
+ */
 static inline int
-pico4_pairing_missing(bool left, bool right)
+pico4_pairing_hands_free(bool left_free, bool right_free, int last)
 {
-	return left == right ? 0 : left ? 2 : 1;
+	if (left_free && right_free) {
+		return last == 1 ? 2 : 1;
+	}
+	return left_free ? 1 : right_free ? 2 : 0;
 }
 
 /*!
@@ -83,11 +88,12 @@ pico4_pairing_connected(const char *answer)
 }
 
 /*!
- * The driver's status answer ("left connected SERIAL\nright disconnected"): each controller's
- * state; false for anything else.
+ * The driver's status answer ("left connected SERIAL\nright disconnected paired"): each
+ * controller's state, and whether it is paired (connected, or "disconnected paired"); false for
+ * anything else. The paired pointers may be NULL.
  */
 static inline bool
-pico4_pairing_parse_status(const char *answer, bool *left, bool *right)
+pico4_pairing_parse_status(const char *answer, bool *left, bool *right, bool *left_paired, bool *right_paired)
 {
 	const char *r = strstr(answer, "\nright ");
 	if (strncmp(answer, "left ", 5) != 0 || r == NULL) {
@@ -95,5 +101,11 @@ pico4_pairing_parse_status(const char *answer, bool *left, bool *right)
 	}
 	*left = strncmp(answer + 5, "connected", 9) == 0;
 	*right = strncmp(r + 7, "connected", 9) == 0;
+	if (left_paired != NULL) {
+		*left_paired = *left || strncmp(answer + 5, "disconnected paired\n", 20) == 0;
+	}
+	if (right_paired != NULL) {
+		*right_paired = *right || strncmp(r + 7, "disconnected paired", 19) == 0;
+	}
 	return true;
 }

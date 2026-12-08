@@ -65,8 +65,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifdef XRT_HAVE_SYSTEMD
@@ -186,8 +188,8 @@ struct pico4_hmd
 	int64_t blemcu_clock_min_ns, blemcu_clock_max_ns;
 	uint64_t blemcu_clock_n;
 	int64_t blemcu_clock_log_ns;
-	//! Station thread: per hand, connected, and the connection whose unit data went to the tracker.
-	bool controller_connected[2];
+	//! Station thread: per hand, connected, paired, and the connection whose unit data went to the tracker.
+	bool controller_connected[2], controller_paired[2];
 	uint32_t unit_connects[2];
 	//! Controller tracking from the LED exposures, NULL if unavailable.
 	struct pico4_ctrack *ctrack;
@@ -764,6 +766,12 @@ handle_connections(struct pico4_hmd *h)
 				P4_INFO(h, "Controller %s disconnected", name);
 			}
 		}
+		if (c.paired != h->controller_paired[i]) {
+			h->controller_paired[i] = c.paired;
+			if (!c.paired) {
+				P4_INFO(h, "Controller %s unpaired", name);
+			}
+		}
 		struct pico4_ctrack *ctrack = __atomic_load_n(&h->ctrack, __ATOMIC_ACQUIRE);
 		if (!c.connected || c.connects == h->unit_connects[i] || ctrack == NULL) {
 			continue;
@@ -939,12 +947,45 @@ set_backlight(struct pico4_hmd *h, bool on)
 	close(fd);
 }
 
+/*!
+ * Which controllers are paired, kept in ~/.local/share/pico4/paired-controllers across sessions:
+ * a station that just started reports no controller until each connects, and the pairing must not
+ * listen for one that is paired but asleep (it would turn it away).
+ */
+static void
+keep_paired(struct pico4_hmd *h)
+{
+	const char *home = getenv("HOME");
+	char path[PATH_MAX];
+	if (home == NULL || home[0] != '/' ||
+	    snprintf(path, sizeof(path), "%s/.local/share/pico4/paired-controllers", home) >= (int)sizeof(path)) {
+		return;
+	}
+	for (char *slash = strchr(path + 1, '/'); slash != NULL; slash = strchr(slash + 1, '/')) {
+		*slash = '\0';
+		mkdir(path, 0755); // the directories up to the file; those there already stay
+		*slash = '/';
+	}
+	int r = pico4_station_keep_paired(h->station, path);
+	if (r < 0) {
+		P4_WARN(h, "Paired controllers: %s: %s", path, strerror(-r));
+	}
+	for (int i = 0; i < 2; i++) {
+		struct pico4_station_controller c;
+		pico4_station_get_controller(h->station, i == 0 ? PICO4_STATION_HAND_LEFT : PICO4_STATION_HAND_RIGHT, &c);
+		h->controller_paired[i] = c.paired;
+	}
+	P4_INFO(h, "Paired controllers: left %s, right %s", h->controller_paired[0] ? "yes" : "no",
+	        h->controller_paired[1] ? "yes" : "no");
+}
+
 //! Reset the controller radio: the controllers reconnect and camera sync becomes possible.
 static void
 setup_station(struct pico4_hmd *h)
 {
 	int r = pico4_station_open(&h->station, NULL);
 	if (r == 0) {
+		keep_paired(h);
 		pico4_station_set_camera_hz(h->station, (unsigned)debug_get_num_option_pico4_camera_hz());
 		r = pico4_station_reset(h->station);
 	}
