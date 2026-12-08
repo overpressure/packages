@@ -62,12 +62,15 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <linux/input.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -191,6 +194,15 @@ struct pico4_hmd
 	//! Station thread: per hand, connected, paired, and the connection whose unit data went to the tracker.
 	bool controller_connected[2], controller_paired[2];
 	uint32_t unit_connects[2];
+	/*!
+	 * Headset control (handle_connections): on while no controller is connected, as on PICO OS. The
+	 * station thread switches it; the keys thread grabs the volume keys while it is on, and keeps
+	 * per key (0 Volume Up, 1 Volume Down) whether it is held, and pressed but not reported yet, so
+	 * that a tap between two reads still counts (pico4_hmd_get_keys).
+	 */
+	bool head_control;
+	bool key_down[2], key_pending[2];
+	struct os_thread_helper keys_oth;
 	//! Controller tracking from the LED exposures, NULL if unavailable.
 	struct pico4_ctrack *ctrack;
 
@@ -766,6 +778,11 @@ handle_connections(struct pico4_hmd *h)
 				P4_INFO(h, "Controller %s disconnected", name);
 			}
 		}
+		// SteamVR has a gone controller disconnected (its model and laser go), as the Frame's.
+		struct pico4_controller *pc = __atomic_load_n(&h->controllers[i], __ATOMIC_ACQUIRE);
+		if (pc != NULL) {
+			pico4_controller_set_connected(pc, c.connected);
+		}
 		if (c.paired != h->controller_paired[i]) {
 			h->controller_paired[i] = c.paired;
 			if (!c.paired) {
@@ -785,6 +802,109 @@ handle_connections(struct pico4_hmd *h)
 		pico4_ctrack_set_unit(ctrack, i == 0 ? PICO4_BLEMCU_LEFT : PICO4_BLEMCU_RIGHT,
 		                      r < 0 ? NULL : (const uint8_t(*)[32])chunks, c.serial);
 	}
+	// Headset control, as PICO OS's tracking service picks the head as the input device: at once
+	// when no controller is connected, at once off when one connects.
+	const bool head = !h->controller_connected[0] && !h->controller_connected[1];
+	if (head != __atomic_load_n(&h->head_control, __ATOMIC_ACQUIRE)) {
+		__atomic_store_n(&h->head_control, head, __ATOMIC_RELEASE);
+		P4_INFO(h, "Headset control %s",
+		        head ? "on: no controller connected; the head points, Volume Up selects, Volume Down goes home"
+		             : "off: a controller connected");
+	}
+}
+
+//! The headset's volume keys (KEY_VOLUMEUP, KEY_VOLUMEDOWN) on its own devices, not a virtual one.
+static int
+open_volume_keys(int fds[2])
+{
+	int n = 0;
+	for (int i = 0; i < 32 && n < 2; i++) {
+		char path[32];
+		snprintf(path, sizeof(path), "/dev/input/event%d", i);
+		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0) {
+			continue;
+		}
+		struct input_id id;
+		unsigned long keys[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {0};
+		const size_t bits = 8 * sizeof(unsigned long);
+		if (ioctl(fd, EVIOCGID, &id) == 0 && id.bustype != BUS_VIRTUAL && id.bustype != BUS_USB &&
+		    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 &&
+		    ((keys[KEY_VOLUMEUP / bits] >> (KEY_VOLUMEUP % bits)) & 1 ||
+		     (keys[KEY_VOLUMEDOWN / bits] >> (KEY_VOLUMEDOWN % bits)) & 1)) {
+			fds[n++] = fd;
+		} else {
+			close(fd);
+		}
+	}
+	return n;
+}
+
+/*!
+ * Headset control's keys, as PICO OS's input reader remaps them while no controller is connected:
+ * Volume Up selects, Volume Down goes home. They are grabbed meanwhile and become the headset's
+ * inputs in SteamVR (pico4_hmd_get_keys), and are let go once a controller connects (Steam's
+ * volume keys then).
+ */
+static void *
+keys_thread(void *ptr)
+{
+	struct pico4_hmd *h = (struct pico4_hmd *)ptr;
+	os_thread_helper_name(&h->keys_oth, "PICO 4 keys");
+	int fds[2] = {-1, -1};
+	const int n = open_volume_keys(fds);
+	if (n == 0) {
+		P4_WARN(h, "Headset control: no volume keys found in /dev/input");
+	}
+	bool grabbed = false;
+	os_thread_helper_lock(&h->keys_oth);
+	while (os_thread_helper_is_running_locked(&h->keys_oth)) {
+		os_thread_helper_unlock(&h->keys_oth);
+		const bool on = __atomic_load_n(&h->head_control, __ATOMIC_ACQUIRE);
+		if (on != grabbed) {
+			for (int i = 0; i < n; i++) {
+				if (ioctl(fds[i], EVIOCGRAB, on ? 1 : 0) < 0) {
+					P4_WARN(h, "Headset control: volume keys %s: %s", on ? "grab" : "release", strerror(errno));
+				}
+			}
+			grabbed = on;
+			for (int k = 0; k < 2; k++) {
+				__atomic_store_n(&h->key_down[k], false, __ATOMIC_RELEASE);
+				__atomic_store_n(&h->key_pending[k], false, __ATOMIC_RELEASE);
+			}
+		}
+		struct pollfd pfd[2] = {{fds[0], POLLIN, 0}, {fds[1], POLLIN, 0}};
+		if (n == 0) {
+			os_nanosleep(U_TIME_1MS_IN_NS * 100);
+		} else if (poll(pfd, (nfds_t)n, 100) > 0) {
+			for (int i = 0; i < n; i++) {
+				struct input_event ev[16];
+				ssize_t got;
+				while ((got = read(fds[i], ev, sizeof(ev))) > 0) {
+					for (size_t k = 0; k < (size_t)got / sizeof(ev[0]); k++) {
+						// Only grabbed keys are ours; key repeats change nothing.
+						if (!grabbed || ev[k].type != EV_KEY || ev[k].value == 2 ||
+						    (ev[k].code != KEY_VOLUMEUP && ev[k].code != KEY_VOLUMEDOWN)) {
+							continue;
+						}
+						const int key = ev[k].code == KEY_VOLUMEUP ? 0 : 1;
+						const bool down = ev[k].value != 0;
+						if (down) {
+							__atomic_store_n(&h->key_pending[key], true, __ATOMIC_RELEASE);
+							P4_INFO(h, "Headset control: %s pressed", key == 0 ? "Volume Up" : "Volume Down");
+						}
+						__atomic_store_n(&h->key_down[key], down, __ATOMIC_RELEASE);
+					}
+				}
+			}
+		}
+		os_thread_helper_lock(&h->keys_oth);
+	}
+	os_thread_helper_unlock(&h->keys_oth);
+	for (int i = 0; i < n; i++) {
+		close(fds[i]); // also lets go of a grab
+	}
+	return NULL;
 }
 
 /*!
@@ -1200,6 +1320,10 @@ pico4_hmd_destroy(struct xrt_device *xdev)
 	pico4_slam_destroy(&h->slam);
 	if (h->station_oth.initialized) {
 		os_thread_helper_destroy(&h->station_oth);
+	}
+	// Lets go of the volume keys.
+	if (h->keys_oth.initialized) {
+		os_thread_helper_destroy(&h->keys_oth);
 	}
 	// A pairing still running stops before the station sleeps.
 	pico4_station_control_close(h->station_control);
@@ -1762,8 +1886,16 @@ pico4_hmd_create(void)
 		__atomic_store_n(&h->ctrack,
 		                 pico4_ctrack_create(debug_get_option_pico4_calibration(), ctrack_head, h, h->log_level),
 		                 __ATOMIC_RELEASE);
-		h->controllers[0] = pico4_controller_create(PICO4_BLEMCU_LEFT, &h->base, h->ctrack, h->station, h->log_level);
-		h->controllers[1] = pico4_controller_create(PICO4_BLEMCU_RIGHT, &h->base, h->ctrack, h->station, h->log_level);
+		// The station thread reads them (handle_connections).
+		__atomic_store_n(&h->controllers[0],
+		                 pico4_controller_create(PICO4_BLEMCU_LEFT, &h->base, h->ctrack, h->station, h->log_level),
+		                 __ATOMIC_RELEASE);
+		__atomic_store_n(&h->controllers[1],
+		                 pico4_controller_create(PICO4_BLEMCU_RIGHT, &h->base, h->ctrack, h->station, h->log_level),
+		                 __ATOMIC_RELEASE);
+		if (os_thread_helper_init(&h->keys_oth) != 0 || os_thread_helper_start(&h->keys_oth, keys_thread, h) != 0) {
+			P4_WARN(h, "Headset control: no keys thread");
+		}
 	}
 
 	/*
@@ -1920,6 +2052,22 @@ pico4_create_auto_prober(void)
 	xap->destroy = pico4_auto_prober_destroy;
 	xap->lelo_dallas_autoprobe = pico4_autoprobe;
 	return xap;
+}
+
+bool
+pico4_hmd_get_keys(struct xrt_device *xdev, bool *out_volume_up, bool *out_volume_down, bool *out_head_control)
+{
+	if (xdev == NULL || xdev->get_tracked_pose != pico4_hmd_get_tracked_pose) {
+		return false;
+	}
+	struct pico4_hmd *h = pico4_hmd(xdev);
+	bool *out[2] = {out_volume_up, out_volume_down};
+	for (int k = 0; k < 2; k++) {
+		const bool pending = __atomic_exchange_n(&h->key_pending[k], false, __ATOMIC_ACQ_REL);
+		*out[k] = pending || __atomic_load_n(&h->key_down[k], __ATOMIC_ACQUIRE);
+	}
+	*out_head_control = __atomic_load_n(&h->head_control, __ATOMIC_ACQUIRE);
+	return true;
 }
 
 bool

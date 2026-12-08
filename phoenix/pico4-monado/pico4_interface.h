@@ -72,6 +72,26 @@ bool
 pico4_hmd_get_presence(struct xrt_device *xdev, bool *out_worn);
 
 /*!
+ * The PICO 4 HMD's volume keys while headset control has them (no controller connected): held, or
+ * pressed since the last call; and whether headset control is on. SteamVR gets them as the
+ * headset's inputs: headset control coming on moves the dashboard's laser to the head, Volume Up
+ * clicks, Volume Down toggles the dashboard. False for other devices.
+ *
+ * @ingroup drv_pico4
+ */
+bool
+pico4_hmd_get_keys(struct xrt_device *xdev, bool *out_volume_up, bool *out_volume_down, bool *out_head_control);
+
+/*!
+ * Whether the PICO 4 controller @p xdev is connected to the headset's radio. False for other devices
+ * and until the radio has said; driver_monado reports a gone controller disconnected to SteamVR.
+ *
+ * @ingroup drv_pico4
+ */
+bool
+pico4_controller_get_connected(struct xrt_device *xdev, bool *out_connected);
+
+/*!
  * The tracking universe of the room the PICO 4 HMD's tracker is in (docs/xr.md#room-setup): a
  * number of its map (never 0 or 1, which OpenVR reserves), so SteamVR keeps a play area per room.
  * False for other devices and until the room is settled.

@@ -43,6 +43,13 @@ pico4_controller_xdev(struct pico4_controller *c);
 void
 pico4_controller_push(struct pico4_controller *c, const struct pico4_blemcu_packet *p, int64_t packet_ns);
 
+/*!
+ * Whether the controller is on the headset's radio, from the station's connections. While it is gone
+ * its keys are let go and SteamVR has it disconnected (pico4_controller_get_connected).
+ */
+void
+pico4_controller_set_connected(struct pico4_controller *c, bool connected);
+
 //! The HMD side lets go (the head, the controller tracker and the station are going away).
 void
 pico4_controller_release(struct pico4_controller *c);
