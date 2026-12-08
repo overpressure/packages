@@ -11,7 +11,7 @@ over bytes 0..38.
 Safety: the station and controller firmware can be updated over this link. This
 tool can only build the frames listed in COMMANDS (version query, camera frame
 sync, IMU stream on/off, the controllers' slow advertising, acknowledge), the controller pairing
-commands (enter pairing, stop pairing, unbond, each with one controller's mask and nothing else),
+commands (enter pairing and unbond with one controller's mask, stop pairing for all hands, nothing else),
 the controller motor, the two read-only controller queries PICO OS sends on every connect (info,
 calibration) and the station-power switch; it has no way to send firmware, bootloader or flash
 commands, and it never touches the boot pin.
@@ -77,7 +77,13 @@ SLOW_ADV_CONTROLLERS = bytes([0, 0])
 # connects with A5 02, and one unpaired from its own buttons is reported as A5 05, hand in byte 2.
 CMD_ENTER_PAIRING, CMD_UNBOND, CMD_STOP_PAIRING = 0x02, 0x03, 0x08
 PAIRING_COMMANDS = (CMD_ENTER_PAIRING, CMD_UNBOND, CMD_STOP_PAIRING)
+#: A stop is for all hands, mask 0, as PICO OS stops a pairing (never for one hand).
+STOP_ALL = bytes([0])
+#: How long a pairing listens unless told, PICO OS's settings' time.
+PAIR_DEFAULT_S = 180.0
 HAND_MASK = {"left": 0x01, "right": 0x02}
+#: Commands allowed with exactly one payload.
+EXACT_PAYLOAD = {**QUERY_PAYLOAD, CMD_SLOW_ADV: SLOW_ADV_CONTROLLERS, CMD_STOP_PAIRING: STOP_ALL}
 #: The station's own frames: a controller connected (bytes as the info reply) or unpaired.
 STATION_CONNECT, STATION_UNBOND = 0x02, 0x05
 PAIRING_ACK_S = 0.5  # the stock service waits the caller's time, at least 20 ms (its test tool: 100 ms)
@@ -149,10 +155,8 @@ def frame(command: int, payload: bytes = b"", seq: int | None = None) -> bytes:
         allowed = bool(payload) and payload[0] in CAMERA_OPS
         if allowed and payload[0] == CAMERA_SET_PARA:
             allowed = len(payload) == CAMERA_SET_PARA_LEN
-    elif command == CMD_SLOW_ADV:
-        allowed = payload == SLOW_ADV_CONTROLLERS
-    elif command in QUERY_PAYLOAD:
-        allowed = payload == QUERY_PAYLOAD[command]
+    elif command in EXACT_PAYLOAD:
+        allowed = payload == EXACT_PAYLOAD[command]
     elif command == CMD_STATION_FPS:
         allowed = len(payload) == STATION_FPS_LEN and payload[0] in (1, 2) and payload[2] == 1
     elif command in PAIRING_COMMANDS:
@@ -405,12 +409,16 @@ class Station:
         return None
 
     def pair(self, hand: str, seconds: float) -> dict[str, Any]:
-        """Let one controller pair, as the stock EnterPairing: wait for it to connect, then stop pairing.
+        """Let one controller pair, as PICO OS's settings do.
 
-        The owner holds the controller's Trigger and Home for 6 s meanwhile (PICO OS's instruction).
+        Stop any pairing, enter pairing for it, wait for it to connect, then stop pairing. The owner
+        holds the controller's Trigger and Home for 6 s meanwhile (PICO OS's instruction).
         """
         mask = bytes([HAND_MASK[hand]])
         out: dict[str, Any] = {"hand": hand, "connected": None}
+        if not self.station_result(CMD_STOP_PAIRING, STOP_ALL, PAIRING_ACK_S):
+            out["entered"] = False
+            return out
         out["entered"] = self.station_result(CMD_ENTER_PAIRING, mask, PAIRING_ACK_S)
         if not out["entered"]:
             return out
@@ -422,7 +430,7 @@ class Station:
                     out["connected"] = parse_controller_info(buf)
         finally:
             # Also after a connect: the station must not stay open to other controllers.
-            out["stopped"] = self.station_result(CMD_STOP_PAIRING, mask, PAIRING_ACK_S)
+            out["stopped"] = self.station_result(CMD_STOP_PAIRING, STOP_ALL, PAIRING_ACK_S)
         return out
 
     def unpair(self, hand: str) -> bool | None:
@@ -534,7 +542,10 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("pair", help="pair a controller: hold its Trigger and Home for 6 s meanwhile")
     p.add_argument("hand", choices=("left", "right"))
     p.add_argument(
-        "--seconds", type=float, default=60.0, help="how long the station waits for it (1-600 through the driver)"
+        "--seconds",
+        type=float,
+        default=PAIR_DEFAULT_S,
+        help="how long the station waits for it (1-600 through the driver)",
     )
     p = sub.add_parser("unpair", help="forget a controller; it connects again only after pair")
     p.add_argument("hand", choices=("left", "right"))

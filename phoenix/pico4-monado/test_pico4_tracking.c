@@ -819,8 +819,13 @@ test_station_pairing_frames(void)
 	EXPECT(pico4_station_pairing_frame(f, PICO4_STATION_PAIR, PICO4_STATION_HAND_RIGHT) && f[39] == 0x10);
 	EXPECT(pico4_station_pairing_frame(f, PICO4_STATION_UNPAIR, PICO4_STATION_HAND_LEFT) && f[2] == 0x03 &&
 	       f[39] == 0x47);
+	// A stop is for all hands (mask 0), whichever hand it ends.
 	EXPECT(pico4_station_pairing_frame(f, PICO4_STATION_PAIR_STOP, PICO4_STATION_HAND_RIGHT) && f[2] == 0x08 &&
-	       f[39] == 0x79);
+	       f[3] == 0x00);
+	uint8_t g[PICO4_STATION_FRAME];
+	EXPECT(pico4_station_pairing_frame(g, PICO4_STATION_PAIR_STOP, PICO4_STATION_HAND_LEFT) &&
+	       memcmp(f, g, sizeof(f)) == 0);
+	EXPECT(!pico4_station_frame(f, PICO4_STATION_PAIR_STOP, (const uint8_t[]){0x02}, 1));
 	// One controller's mask only: no tracker bits, both hands or nothing; no other command.
 	EXPECT(!pico4_station_pairing_frame(f, PICO4_STATION_PAIR, (enum pico4_station_hand)3));
 	EXPECT(!pico4_station_pairing_frame(f, PICO4_STATION_PAIR, (enum pico4_station_hand)4));
@@ -982,14 +987,28 @@ test_station_control(void)
 	control_answer(fd, got, sizeof(got));
 	EXPECT(strcmp(got, "pairing left") == 0 && strcmp(log, "pairing left") == 0);
 	EXPECT(pico4_station_control_step(c, 2000, log, sizeof(log)) == 0); // still waiting
+	// Meanwhile a status is answered, and another pairing or an unpair is busy.
+	int other = control_client(c, path, "status", log, sizeof(log));
+	control_answer(other, got, sizeof(got));
+	EXPECT(strcmp(got, "left disconnected\nright disconnected") == 0);
+	close(other);
+	other = control_client(c, path, "pair right", log, sizeof(log));
+	control_answer(other, got, sizeof(got));
+	EXPECT(strcmp(got, "busy right") == 0 && s.count == 2);
+	close(other);
+	other = control_client(c, path, "unpair left", log, sizeof(log));
+	control_answer(other, got, sizeof(got));
+	EXPECT(strcmp(got, "busy left") == 0 && s.count == 2);
+	close(other);
 	s.controllers[0].connected = true;
 	s.controllers[0].connects = 4;
 	snprintf(s.controllers[0].serial, sizeof(s.controllers[0].serial), "TESTSERIAL0000001");
 	EXPECT(pico4_station_control_step(c, 3000, log, sizeof(log)) > 0);
 	control_answer(fd, got, sizeof(got));
 	EXPECT(strcmp(got, "paired left TESTSERIAL0000001") == 0);
-	EXPECT(s.count == 2 && s.ops[0] == PICO4_STATION_PAIR && s.ops[1] == PICO4_STATION_PAIR_STOP &&
-	       s.hands[1] == PICO4_STATION_HAND_LEFT);
+	// Stopped first, as PICO OS's settings, then listened for, then stopped.
+	EXPECT(s.count == 3 && s.ops[0] == PICO4_STATION_PAIR_STOP && s.ops[1] == PICO4_STATION_PAIR &&
+	       s.hands[1] == PICO4_STATION_HAND_LEFT && s.ops[2] == PICO4_STATION_PAIR_STOP);
 	control_answer(fd, got, sizeof(got));
 	EXPECT(got[0] == '\0'); // hung up
 	close(fd);
@@ -1001,7 +1020,7 @@ test_station_control(void)
 	EXPECT(pico4_station_control_step(c, 2500, log, sizeof(log)) == 0);
 	EXPECT(pico4_station_control_step(c, 3000, log, sizeof(log)) > 0);
 	control_answer(fd, got, sizeof(got));
-	EXPECT(strcmp(got, "timeout left") == 0 && s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
+	EXPECT(strcmp(got, "timeout left") == 0 && s.count == 3 && s.ops[2] == PICO4_STATION_PAIR_STOP);
 	close(fd);
 
 	// The other hand reconnecting while the right one is paired: told once, and the pairing goes on.
@@ -1012,14 +1031,14 @@ test_station_control(void)
 	s.controllers[0].connects = 5;
 	EXPECT(pico4_station_control_step(c, 2000, log, sizeof(log)) > 0);
 	control_answer(fd, got, sizeof(got));
-	EXPECT(strcmp(got, "connected left TESTSERIAL0000001") == 0 && s.count == 1);
+	EXPECT(strcmp(got, "connected left TESTSERIAL0000001") == 0 && s.count == 2);
 	EXPECT(pico4_station_control_step(c, 2500, log, sizeof(log)) == 0);
 	s.controllers[1].connected = true;
 	s.controllers[1].connects = 1;
 	snprintf(s.controllers[1].serial, sizeof(s.controllers[1].serial), "TESTSERIAL0000002");
 	EXPECT(pico4_station_control_step(c, 3000, log, sizeof(log)) > 0);
 	control_answer(fd, got, sizeof(got));
-	EXPECT(strcmp(got, "paired right TESTSERIAL0000002") == 0 && s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
+	EXPECT(strcmp(got, "paired right TESTSERIAL0000002") == 0 && s.count == 3 && s.ops[2] == PICO4_STATION_PAIR_STOP);
 	close(fd);
 	s.controllers[1] = (struct pico4_station_controller){0};
 
@@ -1028,7 +1047,7 @@ test_station_control(void)
 	fd = control_client(c, path, "pair right", log, sizeof(log));
 	close(fd);
 	EXPECT(pico4_station_control_step(c, 1100, log, sizeof(log)) > 0);
-	EXPECT(strcmp(log, "cancelled right") == 0 && s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
+	EXPECT(strcmp(log, "cancelled right") == 0 && s.count == 3 && s.ops[2] == PICO4_STATION_PAIR_STOP);
 
 	// Refused and unanswered commands; a refused pairing has no stop.
 	s.count = 0;
@@ -1081,7 +1100,7 @@ test_station_control(void)
 	s.count = 0;
 	fd = control_client(c, path, "pair left", log, sizeof(log));
 	pico4_station_control_close(c);
-	EXPECT(s.count == 2 && s.ops[1] == PICO4_STATION_PAIR_STOP);
+	EXPECT(s.count == 3 && s.ops[2] == PICO4_STATION_PAIR_STOP);
 	EXPECT(access(path, F_OK) != 0);
 	close(fd);
 	rmdir(dir);
