@@ -122,12 +122,37 @@ inked()
 	return boxes;
 }
 
+//! The texts drawn while recording that did not fit and end in an ellipsis.
+inline std::vector<std::string> &
+cut()
+{
+	static std::vector<std::string> texts;
+	return texts;
+}
+
+//! The texts drawn while recording with letters no font here has: not measurable, so not checked.
+inline int &
+unmeasured()
+{
+	static int n = 0;
+	return n;
+}
+
 //! Note where @p layout's ink lies, drawn at (@p x, @p y), inside the clip.
 inline void
 note(cairo_t *c, PangoLayout *layout, double x, double y, const std::string &text)
 {
 	if (!recording()) {
 		return;
+	}
+	// Without a font for its letters (the build has fewer fonts than the headset) the layout measures
+	// placeholder boxes: neither its place nor its cut says anything.
+	if (pango_layout_get_unknown_glyphs_count(layout) > 0) {
+		unmeasured()++;
+		return;
+	}
+	if (pango_layout_is_ellipsized(layout)) {
+		cut().push_back(text);
 	}
 	PangoRectangle ink;
 	pango_layout_get_pixel_extents(layout, &ink, nullptr);
@@ -147,8 +172,8 @@ note(cairo_t *c, PangoLayout *layout, double x, double y, const std::string &tex
 }
 
 /*!
- * Print the texts recorded since the last call that overlap one another by more than a pixel, on
- * @p page; returns how many pairs, and starts the next record.
+ * Print the texts recorded since the last call that overlap one another by more than a pixel, or are
+ * cut short, on @p page; returns how many, and starts the next record.
  */
 inline int
 overlaps(const char *page)
@@ -166,6 +191,16 @@ overlaps(const char *page)
 		}
 	}
 	inked().clear();
+	// A text cut short (an ellipsis) counts too: a translation that does not fit its place.
+	n += (int)cut().size();
+	for (const std::string &text : cut()) {
+		fprintf(stderr, "%s: \"%s\" cut short\n", page, text.c_str());
+	}
+	cut().clear();
+	if (unmeasured() > 0) {
+		fprintf(stderr, "%s: %d texts not checked, no font for their letters here\n", page, unmeasured());
+		unmeasured() = 0;
+	}
 	return n;
 }
 
