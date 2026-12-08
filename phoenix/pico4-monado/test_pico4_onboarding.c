@@ -49,6 +49,12 @@ main(void)
 	EXPECT(pico4_pairing_answer("timeout left") == -1);
 	EXPECT(pico4_pairing_answer("refused right") == -1);
 	EXPECT(pico4_pairing_answer("paired left TESTSERIAL0000001 (pairing not stopped)") == 1);
+	EXPECT(pico4_pairing_unpaired("unpaired left"));
+	EXPECT(pico4_pairing_unpaired("unpaired right"));
+	EXPECT(!pico4_pairing_unpaired("refused left"));
+	EXPECT(!pico4_pairing_unpaired("noreply right"));
+	EXPECT(!pico4_pairing_unpaired("busy left"));
+	EXPECT(!pico4_pairing_unpaired("paired left TESTSERIAL0000001"));
 	// The other hand reconnecting while one is listened for.
 	EXPECT(pico4_pairing_connected("connected left TESTSERIAL0000001") == 1);
 	EXPECT(pico4_pairing_connected("connected right TESTSERIAL0000002") == 2);
