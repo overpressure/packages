@@ -182,6 +182,14 @@ struct pico4_station_controller
 	bool still_support;
 	//! Still mode entered and left so far (A5 0A notifications: byte 2 the hand, byte 3 0 or 1).
 	uint32_t still_entered, still_left;
+	/*!
+	 * Paired with the station as far as this headset knows: from a connect (only a paired
+	 * controller connects) until it is unpaired, through pico4_station_pairing() or with its own
+	 * buttons (A5 05, byte 2 the hand, on which PICO OS's station service forgets the controller).
+	 * A paired controller that stays away sleeps (after a long sleep it waits for a button). Kept
+	 * across sessions with pico4_station_keep_paired().
+	 */
+	bool paired;
 };
 
 /*!
@@ -337,6 +345,18 @@ pico4_station_motor(struct pico4_station *st, enum pico4_station_hand hand, unsi
 int
 pico4_station_still(struct pico4_station *st, enum pico4_station_hand hand, bool count);
 
+/*!
+ * Keep which controllers are paired (pico4_station_controller's paired) in the file @p path: read
+ * now (none without the file), written again at each change. Returns 0, or a negative errno when
+ * the file is there but could not be read.
+ */
+int
+pico4_station_keep_paired(struct pico4_station *st, const char *path);
+
+//! The paired hands of a record's text, a line per hand ("left", "right"): bit 0 left, bit 1 right.
+unsigned
+pico4_station_parse_paired(const char *text);
+
 //! A controller's connection state from the notifications read so far.
 void
 pico4_station_get_controller(struct pico4_station *st,
@@ -373,7 +393,8 @@ pico4_station_pairing(struct pico4_station *st, enum pico4_station_pairing op, e
  *   meanwhile (it reconnects by itself) answers `connected HAND SERIAL`, and the pairing goes on:
  *   a client that waits for the pairing would not learn of it otherwise.
  * - `unpair left|right`: answers `unpaired HAND`.
- * - `status`: answers `left connected SERIAL` or `left disconnected`, a newline, the same for right.
+ * - `status`: answers `left connected SERIAL`, `left disconnected paired` (paired, but away) or
+ *   `left disconnected`, a newline, the same for right.
  *
  * A command the station refused answers `refused HAND`, one it did not answer `noreply HAND`, a
  * request that is none of these `error request`. A stop pairing that failed adds

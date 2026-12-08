@@ -30,18 +30,16 @@ main(void)
 	EXPECT(!pico4_pairing_oobe_done(""));
 	EXPECT(!pico4_pairing_oobe_done(NULL));
 
-	// Hands-free pairing only without any controller, one hand after the other.
-	EXPECT(pico4_pairing_hands_free(false, false, 0) == 1);
-	EXPECT(pico4_pairing_hands_free(false, false, 1) == 2);
-	EXPECT(pico4_pairing_hands_free(false, false, 2) == 1);
-	EXPECT(pico4_pairing_hands_free(true, false, 1) == 0);
-	EXPECT(pico4_pairing_hands_free(false, true, 0) == 0);
-
-	// The Pair button pairs the missing controller; none with both or neither.
-	EXPECT(pico4_pairing_missing(true, false) == 2);
-	EXPECT(pico4_pairing_missing(false, true) == 1);
-	EXPECT(pico4_pairing_missing(true, true) == 0);
-	EXPECT(pico4_pairing_missing(false, false) == 0);
+	// Hands-free pairing among the hands it may listen for, one after the other.
+	EXPECT(pico4_pairing_hands_free(true, true, 0) == 1);
+	EXPECT(pico4_pairing_hands_free(true, true, 1) == 2);
+	EXPECT(pico4_pairing_hands_free(true, true, 2) == 1);
+	EXPECT(pico4_pairing_hands_free(false, true, 2) == 2);
+	EXPECT(pico4_pairing_hands_free(true, false, 1) == 1);
+	EXPECT(pico4_pairing_hands_free(false, false, 1) == 0);
+	// Only a hand without a paired controller; a paired one away is waited for.
+	EXPECT(pico4_pairing_may_listen(false));
+	EXPECT(!pico4_pairing_may_listen(true));
 
 	// The pages' texts are in pico4-onboarding.strings (tests/test_onboarding_texts.py).
 
@@ -55,12 +53,21 @@ main(void)
 	EXPECT(pico4_pairing_connected("connected left TESTSERIAL0000001") == 1);
 	EXPECT(pico4_pairing_connected("connected right TESTSERIAL0000002") == 2);
 	EXPECT(pico4_pairing_connected("connected rightish") == 0 && pico4_pairing_connected("paired left X") == 0);
-	bool left = false, right = true;
-	EXPECT(pico4_pairing_parse_status("left connected TESTSERIAL0000001\nright disconnected", &left, &right));
-	EXPECT(left && !right);
-	EXPECT(pico4_pairing_parse_status("left disconnected\nright connected TESTSERIAL0000002", &left, &right));
+	bool left = false, right = true, left_paired = false, right_paired = true;
+	EXPECT(pico4_pairing_parse_status("left connected TESTSERIAL0000001\nright disconnected", &left, &right,
+	                                  &left_paired, &right_paired));
+	EXPECT(left && !right && left_paired && !right_paired);
+	EXPECT(pico4_pairing_parse_status("left disconnected\nright connected TESTSERIAL0000002", &left, &right, NULL,
+	                                  NULL));
 	EXPECT(!left && right);
-	EXPECT(!pico4_pairing_parse_status("error request", &left, &right));
+	// Paired but away (asleep, in still mode).
+	EXPECT(pico4_pairing_parse_status("left disconnected paired\nright disconnected paired", &left, &right,
+	                                  &left_paired, &right_paired));
+	EXPECT(!left && !right && left_paired && right_paired);
+	EXPECT(pico4_pairing_parse_status("left disconnected paired\nright disconnected", &left, &right, &left_paired,
+	                                  &right_paired));
+	EXPECT(!left && !right && left_paired && !right_paired);
+	EXPECT(!pico4_pairing_parse_status("error request", &left, &right, NULL, NULL));
 
 	if (failures != 0) {
 		printf("%d failure(s)\n", failures);

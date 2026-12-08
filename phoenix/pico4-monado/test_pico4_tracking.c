@@ -925,6 +925,44 @@ control_answer(int fd, char *out, size_t size)
 }
 
 static void
+test_station_paired_record(void)
+{
+	// The record of the paired hands: a line per hand; anything else counts for none.
+	EXPECT(pico4_station_parse_paired("left\nright\n") == 3);
+	EXPECT(pico4_station_parse_paired("right\n") == 2);
+	EXPECT(pico4_station_parse_paired("left") == 1);
+	EXPECT(pico4_station_parse_paired("") == 0 && pico4_station_parse_paired(NULL) == 0);
+	EXPECT(pico4_station_parse_paired("lefty\nrigh\n") == 0);
+
+	// Read when kept; a plain file stands in for the station's device.
+	char dir[] = "/tmp/pico4-paired-test.XXXXXX", device[64], record[64];
+	EXPECT(mkdtemp(dir) != NULL);
+	snprintf(device, sizeof(device), "%s/station", dir);
+	snprintf(record, sizeof(record), "%s/paired-controllers", dir);
+	FILE *f = fopen(device, "w");
+	EXPECT(f != NULL && fclose(f) == 0);
+	struct pico4_station *st = NULL;
+	struct pico4_station_controller c;
+	EXPECT(pico4_station_open(&st, device) == 0);
+	EXPECT(pico4_station_keep_paired(st, record) == 0); // no record yet: none paired
+	pico4_station_get_controller(st, PICO4_STATION_HAND_LEFT, &c);
+	EXPECT(!c.paired);
+	pico4_station_close(st);
+	f = fopen(record, "w");
+	EXPECT(f != NULL && fputs("right\n", f) >= 0 && fclose(f) == 0);
+	EXPECT(pico4_station_open(&st, device) == 0);
+	EXPECT(pico4_station_keep_paired(st, record) == 0);
+	pico4_station_get_controller(st, PICO4_STATION_HAND_LEFT, &c);
+	EXPECT(!c.paired && !c.connected);
+	pico4_station_get_controller(st, PICO4_STATION_HAND_RIGHT, &c);
+	EXPECT(c.paired && !c.connected);
+	pico4_station_close(st);
+	unlink(record);
+	unlink(device);
+	rmdir(dir);
+}
+
+static void
 test_station_control(void)
 {
 	char dir[] = "/tmp/pico4-station-test.XXXXXX", path[64], log[128], got[128];
@@ -1016,6 +1054,12 @@ test_station_control(void)
 	EXPECT(strcmp(got, "left connected TESTSERIAL0000001\nright disconnected") == 0);
 	EXPECT(log[0] == '\0'); // asked every few seconds: not logged
 	close(fd);
+	s.controllers[1].paired = true; // paired, but away
+	fd = control_client(c, path, "status", log, sizeof(log));
+	control_answer(fd, got, sizeof(got));
+	EXPECT(strcmp(got, "left connected TESTSERIAL0000001\nright disconnected paired") == 0);
+	close(fd);
+	s.controllers[1].paired = false;
 	s.count = 0;
 	fd = control_client(c, path, "pair both", log, sizeof(log));
 	control_answer(fd, got, sizeof(got));
@@ -1052,6 +1096,7 @@ main(void)
 	test_station_pairing_frames();
 	test_station_still_frames();
 	test_station_requests();
+	test_station_paired_record();
 	test_station_control();
 	test_calibration();
 	test_blemcu();
