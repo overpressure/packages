@@ -20,6 +20,7 @@
 #include "pico4_aimgrip.h"
 #include "pico4_ctrack.h"
 #include "pico4_station.h"
+#include "pico4_interface.h"
 
 #include "math/m_api.h"
 #include "math/m_imu_3dof.h"
@@ -27,6 +28,7 @@
 #include "math/m_relation_history.h"
 #include "math/m_vec3.h"
 #include "os/os_threading.h"
+#include "os/os_time.h"
 #include "util/u_debug.h"
 #include "util/u_device.h"
 #include "util/u_misc.h"
@@ -107,6 +109,8 @@ struct pico4_controller
 	uint64_t imu_samples, key_packets;
 	uint64_t vibrations; //!< Motor frames sent; guarded by lock.
 	int battery;         //!< The raw level of the last battery record, -1 before the first.
+	//! On the headset's radio (pico4_controller_set_connected): -1 not known yet, 0 gone, 1 there.
+	int connected;
 };
 
 static inline struct pico4_controller *
@@ -457,6 +461,7 @@ pico4_controller_create(int device,
 		U_LOG_IFL_W(log_level, "PICO 4 %s controller: grip pose = aim pose (%s)", left ? "left" : "right", error);
 	}
 	c->battery = -1;
+	c->connected = -1;
 	m_imu_3dof_init(&c->fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS);
 	m_relation_history_create(&c->history);
 
@@ -496,6 +501,39 @@ pico4_controller_create(int device,
 	}
 	c->base.outputs[0].name = XRT_OUTPUT_NAME_PICO4_HAPTIC;
 	return c;
+}
+
+void
+pico4_controller_set_connected(struct pico4_controller *c, bool connected)
+{
+	os_mutex_lock(&c->lock);
+	if (c->connected != (int)connected) {
+		c->connected = connected;
+		if (!connected) {
+			// Nothing stays held from before it went.
+			memset(&c->keys, 0, sizeof(c->keys));
+			c->keys_ns = (int64_t)os_monotonic_get_ns();
+		}
+	}
+	os_mutex_unlock(&c->lock);
+}
+
+bool
+pico4_controller_get_connected(struct xrt_device *xdev, bool *out_connected)
+{
+	// Only our controllers answer; other devices of the same process answer false.
+	if (xdev == NULL || xdev->get_tracked_pose != pico4_controller_get_tracked_pose) {
+		return false;
+	}
+	struct pico4_controller *c = pico4_controller(xdev);
+	os_mutex_lock(&c->lock);
+	const int connected = c->connected;
+	os_mutex_unlock(&c->lock);
+	if (connected < 0) {
+		return false;
+	}
+	*out_connected = connected != 0;
+	return true;
 }
 
 struct xrt_device *

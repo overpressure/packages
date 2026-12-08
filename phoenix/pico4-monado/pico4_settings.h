@@ -49,6 +49,73 @@ pico4_settings_rescue(bool setup_pending, bool known, bool left, bool right, int
 }
 
 /*
+ * The notice in front of the wearer (a controller gone, a battery low), its time shown, as PICO OS's,
+ * and where: nearer than every panel (Steam's dashboard's covered it from 1.5 m, its sort order
+ * first or not), a little low.
+ */
+#define PICO4_NOTICE_W 900
+#define PICO4_NOTICE_H 200
+#define PICO4_NOTICE_M 0.45f
+#define PICO4_NOTICE_S 3.0
+#define PICO4_NOTICE_DISTANCE_M 0.75f
+#define PICO4_NOTICE_BELOW_M 0.125f
+
+enum pico4_notice
+{
+	PICO4_NOTICE_NONE,
+	PICO4_NOTICE_LEFT_GONE,  //!< the left controller disconnected, the right one is there
+	PICO4_NOTICE_RIGHT_GONE, //!< the right controller disconnected, the left one is there
+	PICO4_NOTICE_ALL_GONE,   //!< no controller left: headset control is on (pico4_controller.h)
+	PICO4_NOTICE_UNPAIRED,   //!< the last paired controller unpaired: headset control is on
+};
+
+/*!
+ * The notice for a change of the controllers' state (was_* before, the rest now; *_paired: connected,
+ * or paired but away), as PICO OS's controller service raises it: once no hand has a paired
+ * controller any more, that they are unpaired; else for a controller that disconnected, only while
+ * a hand is paired, which one, or that none is left.
+ */
+static inline enum pico4_notice
+pico4_settings_notice(bool was_left,
+                      bool was_right,
+                      bool was_left_paired,
+                      bool was_right_paired,
+                      bool left,
+                      bool right,
+                      bool left_paired,
+                      bool right_paired)
+{
+	if ((was_left_paired || was_right_paired) && !left_paired && !right_paired) {
+		return PICO4_NOTICE_UNPAIRED;
+	}
+	const bool left_gone = was_left && !left, right_gone = was_right && !right;
+	if ((!left_gone && !right_gone) || (!left_paired && !right_paired)) {
+		return PICO4_NOTICE_NONE;
+	}
+	if (!left && !right) {
+		return PICO4_NOTICE_ALL_GONE;
+	}
+	return left_gone ? PICO4_NOTICE_LEFT_GONE : PICO4_NOTICE_RIGHT_GONE;
+}
+
+/*!
+ * A controller's battery level, 0-5 as its radio reports it, from SteamVR's charge (the driver's
+ * level / 5); -1 for none.
+ */
+static inline int
+pico4_settings_battery_level(bool has, float charge)
+{
+	return has && charge >= 0.0f && charge <= 1.0f ? (int)(charge * 5.0f + 0.5f) : -1;
+}
+
+//! Whether a battery's level just became low (1), as PICO OS warns: once, as it reaches it.
+static inline bool
+pico4_settings_battery_low(int last_level, int level)
+{
+	return level == 1 && last_level != 1;
+}
+
+/*
  * The updates' page: overpressure-update's status (`overpressure-update status`, JSON: overpressure's
  * docs/internals/updates.md, "The updater") and the one button that starts its next step.
  */
