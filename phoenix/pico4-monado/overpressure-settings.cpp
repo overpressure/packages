@@ -579,7 +579,11 @@ draw_lenses(cairo_t *c, const Frame &f, State &s, const Texts &t)
 	}
 }
 
-//! The controllers: each hand's state, Pair for a missing one, and how they connect.
+/*!
+ * The controllers: each hand's state, and how they connect. Pair only for a hand without a paired
+ * controller, as on PICO OS: a listening makes the station forget the one paired (docs/controllers.md),
+ * so a paired one away (switched off, battery out) only says how it comes back.
+ */
 void
 draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 {
@@ -589,6 +593,7 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 	group(c, kColX, gy, kColW, 2 * rh);
 	for (int hand = 1; hand <= 2; hand++) {
 		const bool on = hand == 1 ? k.left : k.right;
+		const bool paired = hand == 1 ? k.left_paired : k.right_paired;
 		const double ry = gy + (hand - 1) * rh;
 		if (hand == 2) {
 			row_line(c, kColX + 32, ry, kColW - 64);
@@ -606,18 +611,21 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 			const double left = std::max(0.0, PICO4_PAIRING_LISTEN_S - (f.now - k.pairing_at));
 			help = fill(t.our("pair_listening"), pico4_pair_ui::clock_text((int)std::ceil(left)));
 		} else {
-			help = t.our("status_missing");
+			help = t.our(pico4_pairing_may_listen(paired) ? "status_missing" : "status_paired_away");
 		}
-		set(c, kMuted);
-		pico4_text::line(c, help, kColX + 128, ry + 62, 560, kSmall, false);
 		const double right = kColX + kColW - 32;
+		// What sits at the row's end, and how wide: the help line takes the rest of the row.
+		const std::string pair = t.our("pair");
+		const bool pairable = k.known && k.pairing == 0 && pico4_pairing_may_listen(paired);
+		const double bw = text_width(c, pair, kButtonText, true) + 64;
+		const double end = on ? 0 : k.pairing == hand ? 40 : pairable ? bw : 0;
+		set(c, kMuted);
+		pico4_text::line(c, help, kColX + 128, ry + 62, right - (kColX + 128) - (end > 0 ? end + 24 : 0), kSmall, false);
 		if (on) {
 			pill(c, t.our("status_connected"), right, ry + rh / 2, kGood, true);
 		} else if (k.pairing == hand) {
 			spinner(c, right - 20, ry + rh / 2, 16, f.now);
-		} else if (k.known && k.pairing == 0) {
-			const std::string pair = t.our("pair");
-			const double bw = text_width(c, pair, kButtonText, true) + 64;
+		} else if (pairable) {
 			button(c, f, hand == 1 ? kPairLeft : kPairRight, right - bw, ry + (rh - kButtonH) / 2, bw, pair, kSecondary);
 		}
 	}
@@ -798,7 +806,6 @@ draw_about(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		if (r > 0) {
 			row_line(c, kColX + pad, ry, kColW - 2 * pad);
 		}
-		line_mid(c, row.label, kColX + pad, ry + rh / 2, 320, kBody, false, kText);
 		// The value at the right in a fixed-width face; what it is beside it, muted. Measured and
 		// drawn the right way round on a mirrored page, where it sits on the left.
 		cairo_save(c);
@@ -823,8 +830,16 @@ draw_about(cairo_t *c, const Frame &f, State &s, const Texts &t)
 		cairo_restore(c);
 		pango_font_description_free(font);
 		g_object_unref(layout);
-		if (!row.note.empty()) {
-			const double nw = std::min(text_width(c, row.note, 18, false), vx - 24 - (kColX + 340));
+		// The label takes what it needs of the room left of the value, at least 320 px; the note what
+		// is left between them.
+		const double lx = kColX + pad, room = vx - 20 - lx;
+		const double note_w = row.note.empty() ? 0 : text_width(c, row.note, 18, false);
+		const double lw = std::min(room, std::max(std::min(320.0, room),
+		                                          std::min(text_width(c, row.label, kBody, false) + 2,
+		                                                   room - (note_w > 0 ? note_w + 24 : 0))));
+		line_mid(c, row.label, lx, ry + rh / 2, lw, kBody, false, kText);
+		if (note_w > 0) {
+			const double nw = std::min(note_w, vx - 20 - (lx + lw + 24));
 			if (nw > 40) {
 				set(c, kMuted);
 				pico4_text::line(c, row.note, vx - 20 - nw, ry + rh / 2 - 12, nw + 2, 18, false);
@@ -987,6 +1002,15 @@ render(const char *dir, const char *language)
 	draw_tab(tab, s, t, 0.4);
 	save(tab, "settings-controllers-pairing");
 	s.ctl.pairing = 0;
+	{
+		// The left paired but away (no Pair), the right not paired (Pair).
+		const Controllers was = s.ctl;
+		s.ctl.left = s.ctl.right = s.ctl.right_paired = false;
+		s.ctl.left_paired = true;
+		draw_tab(tab, s, t, 0);
+		save(tab, "settings-controllers-paired-away");
+		s.ctl = was;
+	}
 	s.page = PICO4_SETTINGS_UPDATES;
 	draw_tab(tab, s, t, 0);
 	save(tab, "settings-updates-available");
@@ -1213,7 +1237,12 @@ main(int argc, char **argv)
 			break;
 		case kLensWarning: l.confirmed = !l.confirmed; break;
 		case kPairLeft:
-		case kPairRight: start_pairing(id == kPairLeft ? 1 : 2, false); break;
+		case kPairRight:
+			// Only shown for a hand without a paired controller; the status may have changed since.
+			if (pico4_pairing_may_listen(id == kPairLeft ? k.left_paired : k.right_paired)) {
+				start_pairing(id == kPairLeft ? 1 : 2, false);
+			}
+			break;
 		case kUpdateAction: {
 			const char *step = pico4_updates_action(&up.status);
 			if (step != nullptr && !up.starter.active()) {
