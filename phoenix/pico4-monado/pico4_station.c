@@ -137,9 +137,9 @@ allowed(uint8_t cmd, const uint8_t *p, size_t n)
 		       (p[1] == STILL_COUNT || p[1] == STILL_STOP) && p[2] == (PICO4_STATION_STILL_AFTER_S & 0xff) &&
 		       p[3] == (PICO4_STATION_STILL_AFTER_S >> 8) && p[4] == 0;
 	case PICO4_STATION_PAIR:
-	case PICO4_STATION_UNPAIR:
-	case PICO4_STATION_PAIR_STOP: // one controller's mask; never a tracker's bits or a radio address
+	case PICO4_STATION_UNPAIR: // one controller's mask; never a tracker's bits or a radio address
 		return n == 1 && (p[0] == PICO4_STATION_HAND_LEFT || p[0] == PICO4_STATION_HAND_RIGHT);
+	case PICO4_STATION_PAIR_STOP: return n == 1 && p[0] == 0; // all hands, as the stock service stops it
 	case PICO4_STATION_CMD_CAMERA:
 		if (n == 4 && p[0] == CAMERA_INIT) {
 			return p[2] <= 2 && p[3] <= 1;
@@ -245,7 +245,10 @@ pico4_station_pairing_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station
 	if (op != PICO4_STATION_PAIR && op != PICO4_STATION_UNPAIR && op != PICO4_STATION_PAIR_STOP) {
 		return false;
 	}
-	const uint8_t mask[1] = {(uint8_t)hand};
+	if (hand != PICO4_STATION_HAND_LEFT && hand != PICO4_STATION_HAND_RIGHT) {
+		return false;
+	}
+	const uint8_t mask[1] = {op == PICO4_STATION_PAIR_STOP ? 0 : (uint8_t)hand};
 	return pico4_station_frame(out, (uint8_t)op, mask, sizeof(mask));
 }
 
@@ -1090,12 +1093,12 @@ pico4_station_parse_request(const char *text, size_t size, struct pico4_station_
 
 struct pico4_station_control
 {
-	int listen_fd, client_fd;
+	//! The socket, a connection whose request is awaited or answered, and the client of a pairing in progress.
+	int listen_fd, client_fd, pair_fd;
 	struct pico4_station_ops ops;
 	struct sockaddr_un addr;
 	int64_t accepted_ms;
-	//! A pairing in progress: the hand, its connects when it started (and the other hand's, as told), when it ends.
-	bool pairing;
+	//! The pairing in progress (pair_fd): the hand, its connects when it started (and the other hand's, as told), when it ends.
 	enum pico4_station_hand hand;
 	uint32_t connects, other_connects;
 	int64_t deadline_ms;
@@ -1131,6 +1134,7 @@ pico4_station_control_open(struct pico4_station_control **out, const char *path,
 	}
 	c->ops = ops;
 	c->client_fd = -1;
+	c->pair_fd = -1;
 	c->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (c->listen_fd < 0) {
 		int r = -errno;
@@ -1152,20 +1156,19 @@ pico4_station_control_open(struct pico4_station_control **out, const char *path,
 }
 
 static void
-hang_up(struct pico4_station_control *c)
+hang_up(int *fd)
 {
-	if (c->client_fd >= 0) {
-		close(c->client_fd);
+	if (*fd >= 0) {
+		close(*fd);
 	}
-	c->client_fd = -1;
-	c->pairing = false;
+	*fd = -1;
 }
 
-//! Send @p line to the client and copy it into the log.
+//! Send @p line to the client on @p fd and copy it into the log.
 static size_t
-answer(struct pico4_station_control *c, const char *line, char *log, size_t size)
+answer(int fd, const char *line, char *log, size_t size)
 {
-	(void)send(c->client_fd, line, strlen(line), MSG_NOSIGNAL | MSG_DONTWAIT);
+	(void)send(fd, line, strlen(line), MSG_NOSIGNAL | MSG_DONTWAIT);
 	return (size_t)snprintf(log, size, "%s", line);
 }
 
@@ -1180,7 +1183,7 @@ static size_t
 follow_pairing(struct pico4_station_control *c, int64_t now_ms, char *log, size_t size)
 {
 	char probe[1];
-	ssize_t n = recv(c->client_fd, probe, sizeof(probe), MSG_DONTWAIT);
+	ssize_t n = recv(c->pair_fd, probe, sizeof(probe), MSG_DONTWAIT);
 	// A pairing takes no second request: anything but "nothing yet" ends it.
 	bool gone = n >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK);
 	struct pico4_station_controller info;
@@ -1202,15 +1205,15 @@ follow_pairing(struct pico4_station_control *c, int64_t now_ms, char *log, size_
 		}
 		c->other_connects = o.connects;
 		snprintf(line, sizeof(line), "connected %s %s", hand_name(other), o.serial);
-		return answer(c, line, log, size);
+		return answer(c->pair_fd, line, log, size);
 	}
 	// Also after a connect: the station must not stay open to other controllers.
 	if (c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR_STOP, c->hand) != 0) {
 		size_t used = strlen(line);
 		snprintf(line + used, sizeof(line) - used, " (pairing not stopped)");
 	}
-	size_t r = gone ? (size_t)snprintf(log, size, "%s", line) : answer(c, line, log, size);
-	hang_up(c);
+	size_t r = gone ? (size_t)snprintf(log, size, "%s", line) : answer(c->pair_fd, line, log, size);
+	hang_up(&c->pair_fd);
 	return r;
 }
 
@@ -1220,6 +1223,13 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 	if (c == NULL) {
 		return 0;
 	}
+	// A pairing goes on while other connections are served: a status is answered meanwhile.
+	if (c->pair_fd >= 0) {
+		size_t r = follow_pairing(c, now_ms, log, size);
+		if (r > 0) {
+			return r;
+		}
+	}
 	if (c->client_fd < 0) {
 		c->client_fd = accept4(c->listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
 		if (c->client_fd < 0) {
@@ -1227,22 +1237,19 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 		}
 		c->accepted_ms = now_ms;
 	}
-	if (c->pairing) {
-		return follow_pairing(c, now_ms, log, size);
-	}
 	char text[64];
 	ssize_t n = recv(c->client_fd, text, sizeof(text), MSG_DONTWAIT);
 	if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && now_ms - c->accepted_ms < PICO4_STATION_REQUEST_MS) {
 		return 0;
 	}
 	if (n <= 0) {
-		hang_up(c);
+		hang_up(&c->client_fd);
 		return 0;
 	}
 	struct pico4_station_request req;
 	if (!pico4_station_parse_request(text, (size_t)n, &req)) {
-		size_t r = answer(c, "error request", log, size);
-		hang_up(c);
+		size_t r = answer(c->client_fd, "error request", log, size);
+		hang_up(&c->client_fd);
 		return r;
 	}
 	char line[96];
@@ -1255,6 +1262,9 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 		         left.connected ? left.serial : "",
 		         right.connected ? "connected " : right.paired ? "disconnected paired" : "disconnected",
 		         right.connected ? right.serial : "");
+	} else if (c->pair_fd >= 0) {
+		// One pairing at a time, and no unpair while the station listens.
+		snprintf(line, sizeof(line), "busy %s", hand_name(req.hand));
 	} else if (req.kind == PICO4_STATION_REQUEST_UNPAIR) {
 		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_UNPAIR, req.hand);
 		snprintf(line, sizeof(line), "%s %s", result_word(r, "unpaired"), hand_name(req.hand));
@@ -1263,19 +1273,24 @@ pico4_station_control_step(struct pico4_station_control *c, int64_t now_ms, char
 		c->ops.get_controller(c->ops.ctx, req.hand, &info);
 		c->ops.get_controller(c->ops.ctx, req.hand == PICO4_STATION_HAND_LEFT ? PICO4_STATION_HAND_RIGHT : PICO4_STATION_HAND_LEFT,
 		                      &other);
-		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR, req.hand);
+		// As PICO OS's settings: any pairing still open stops first.
+		int r = c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR_STOP, req.hand);
+		if (r == 0) {
+			r = c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR, req.hand);
+		}
 		snprintf(line, sizeof(line), "%s %s", result_word(r, "pairing"), hand_name(req.hand));
 		if (r == 0) {
-			c->pairing = true;
+			c->pair_fd = c->client_fd;
+			c->client_fd = -1;
 			c->hand = req.hand;
 			c->connects = info.connects;
 			c->other_connects = other.connects;
 			c->deadline_ms = now_ms + (int64_t)req.seconds * 1000;
-			return answer(c, line, log, size);
+			return answer(c->pair_fd, line, log, size);
 		}
 	}
-	size_t r = answer(c, line, log, size);
-	hang_up(c);
+	size_t r = answer(c->client_fd, line, log, size);
+	hang_up(&c->client_fd);
 	// A status changes nothing: clients ask every few seconds (the onboarding), the log keeps pairings only.
 	if (req.kind == PICO4_STATION_REQUEST_STATUS) {
 		log[0] = '\0';
@@ -1290,10 +1305,11 @@ pico4_station_control_close(struct pico4_station_control *c)
 	if (c == NULL) {
 		return;
 	}
-	if (c->pairing) {
+	if (c->pair_fd >= 0) {
 		c->ops.pairing(c->ops.ctx, PICO4_STATION_PAIR_STOP, c->hand);
 	}
-	hang_up(c);
+	hang_up(&c->pair_fd);
+	hang_up(&c->client_fd);
 	close(c->listen_fd);
 	unlink(c->addr.sun_path);
 	free(c);

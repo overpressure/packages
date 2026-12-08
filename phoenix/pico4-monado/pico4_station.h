@@ -137,7 +137,8 @@ pico4_station_calibration_query(uint8_t out[PICO4_STATION_FRAME], enum pico4_sta
 /*!
  * Controller pairing, as PICO OS's station service sends it (StationService::EnterPairing,
  * StopPairing and UnbondController, libstationopticsservice.so): to the station, one byte, the
- * controller's mask (1 left, 2 right, the hand's number). The station answers BB 01 with the
+ * controller's mask (1 left, 2 right, the hand's number; 0, all hands, for a stop, which PICO OS
+ * never sends for one hand). The station answers BB 01 with the
  * command and byte 4 1 for done. The trackers' mask bits (4 and up) and the USB pairing (03 with a
  * radio address) are never built.
  */
@@ -145,13 +146,13 @@ enum pico4_station_pairing
 {
 	PICO4_STATION_PAIR = 0x02,      //!< Enter pairing: the controller pairs while its Trigger and Home are held 6 s.
 	PICO4_STATION_UNPAIR = 0x03,    //!< Forget the controller; it connects again only after pairing.
-	PICO4_STATION_PAIR_STOP = 0x08, //!< Stop pairing.
+	PICO4_STATION_PAIR_STOP = 0x08, //!< Stop pairing, for all hands.
 };
 
 //! How long a pairing command waits for the station's answer (the stock service: at least 300 ms).
 #define PICO4_STATION_PAIRING_ACK_MS 500
 
-//! Build a pairing command for one controller into @p out; false, building nothing, for another hand.
+//! Build a pairing command for one controller (a stop: all) into @p out; false, building nothing, for another hand.
 bool
 pico4_station_pairing_frame(uint8_t out[PICO4_STATION_FRAME], enum pico4_station_pairing op, enum pico4_station_hand hand);
 
@@ -385,23 +386,26 @@ pico4_station_pairing(struct pico4_station *st, enum pico4_station_pairing op, e
 /*!
  * Pairing while a runtime owns the station (the station's lock keeps pico4-station out): a
  * SOCK_SEQPACKET socket, $XDG_RUNTIME_DIR/pico4-station by default, which only the session's user
- * and root reach. One request per connection, as text:
+ * and root reach. One request per connection, as text; a pairing in progress keeps its connection
+ * while other connections are served:
  *
- * - `pair left|right [SECONDS]`: enter pairing for 1-600 s (60 unless given); answers
+ * - `pair left|right [SECONDS]`: stop any pairing, then enter pairing for 1-600 s (180 unless
+ *   given, PICO OS's time); answers
  *   `pairing HAND`, then, once pairing has stopped, `paired HAND SERIAL` or `timeout HAND`. A
  *   client that hangs up meanwhile stops the pairing. The other hand's controller connecting
  *   meanwhile (it reconnects by itself) answers `connected HAND SERIAL`, and the pairing goes on:
  *   a client that waits for the pairing would not learn of it otherwise.
  * - `unpair left|right`: answers `unpaired HAND`.
+ * - Either while a pairing is in progress: answers `busy HAND`.
  * - `status`: answers `left connected SERIAL`, `left disconnected paired` (paired, but away) or
- *   `left disconnected`, a newline, the same for right.
+ *   `left disconnected`, a newline, the same for right; also while a pairing is in progress.
  *
  * A command the station refused answers `refused HAND`, one it did not answer `noreply HAND`, a
  * request that is none of these `error request`. A stop pairing that failed adds
  * ` (pairing not stopped)`.
  */
 #define PICO4_STATION_CONTROL_NAME "pico4-station"
-#define PICO4_STATION_PAIR_DEFAULT_S 60
+#define PICO4_STATION_PAIR_DEFAULT_S 180
 #define PICO4_STATION_PAIR_MAX_S 600
 //! How long an accepted connection may take to send its request.
 #define PICO4_STATION_REQUEST_MS 2000

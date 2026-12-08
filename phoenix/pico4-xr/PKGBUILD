@@ -5,7 +5,7 @@
 # WirePlumber. The preset enables the sensors; the tests run in the build.
 pkgname=pico4-xr
 pkgver=2026.11.25
-pkgrel=1
+pkgrel=2
 pkgdesc="PICO 4 XR hardware: the sensor and compute DSPs, the head IMU, the station, lenses and cameras"
 arch=(any)
 url="https://github.com/overpressure/phoenix/tree/main/docs"
@@ -37,7 +37,7 @@ sha256sums=('c8eff56c71f68fce30eff72038cdecc49e52e416ffc357284ea29698ccae3a46'
             '8c5eb9a0ca4036f02d8f521ef15ab2494b79551f942d010a8a7ef03268618771'
             '31810473839b7fdd4cd7102aab9004cf4376bad0c78947a6abceddbb4ba17e7e'
             '92a47a9cb6a82990ced0a9907a73b4d5625e3add51ba353ec039fca088b99e01'
-            '604053f65b4934d81bacc8c41a0168b2ccef3082a1618888a4c5750ed9fc4f2e'
+            '1dfe389bcde384d7bd95122821c2e38b2d41dcd851659cf29dcfeaa6240f54fe'
             '20782789dacffbebb94fdc1072782f155e43651867bc612970a881d9534fc665'
             'd2602377db3898913f25996af6737fa487a55977b1b65487572b374ebd0972e3'
             '970a3f945bb7b11124c67d8daa7154738ebde82bef770428881951220ac96c9c'
@@ -53,7 +53,7 @@ sha256sums=('c8eff56c71f68fce30eff72038cdecc49e52e416ffc357284ea29698ccae3a46'
             '0b9fe5a3d6034964e1690fb40166398a7e9b7cfe247e54fd3ca90d8a2a550fce'
             'a4ebecf6717f86bc0ee8e177a95abffd3297d3cdde08b34983da1d0218536710'
             '63af9fb9fb7b65d79e878e7456d002b3d337534c8655abaa4c37b42076067f68'
-            '9d5d563793ae23975132a36a383a3cdb1d77c31618a13ff454d77c7c06d6bbf9'
+            'a141afc50501260ccd6af0375023a2cb6f4dcd31ec9f3919f7c9c745d4a0bad6'
             'd10d79fe429ca863663864e6c9748600fa421db7e6c488b7996e0f80256593df')
 
 build() {

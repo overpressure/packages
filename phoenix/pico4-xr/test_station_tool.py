@@ -187,13 +187,14 @@ class PairingTests(unittest.TestCase):
             (station.CMD_ENTER_PAIRING, 1): ("aa010201", 0x32),
             (station.CMD_ENTER_PAIRING, 2): ("aa010202", 0x10),
             (station.CMD_UNBOND, 1): ("aa010301", 0x47),
-            (station.CMD_STOP_PAIRING, 2): ("aa010802", 0x79),
+            (station.CMD_STOP_PAIRING, 0): ("aa010800", None),  # all hands, as PICO OS stops
         }
         for (command, mask), (head, crc) in golden.items():
             buf = station.frame(command, bytes([mask]))
             self.assertEqual(buf[:4].hex(), head)
             self.assertEqual(buf[4:39], bytes(35))
-            self.assertEqual(buf[39], crc)
+            if crc is not None:
+                self.assertEqual(buf[39], crc)
 
     def test_only_one_controller_mask_is_allowed(self):
         refused = [
@@ -204,6 +205,7 @@ class PairingTests(unittest.TestCase):
             (station.CMD_ENTER_PAIRING, b"\x01\x00"),
             (station.CMD_UNBOND, bytes([1, 6, 5, 4, 3, 2, 1])),  # USB pairing: 03 with a radio address
             (station.CMD_STOP_PAIRING, b"\x10"),
+            (station.CMD_STOP_PAIRING, b"\x01"),  # never one hand's stop: PICO OS stops all
             (0x09, bytes([1, 0, 0, 0])),  # the controllers' pair mode
             (0x0A, b""),  # the station updater's command
         ]
@@ -215,7 +217,7 @@ class PairingTests(unittest.TestCase):
         fake = FakeStation(
             {
                 (station.CMD_ENTER_PAIRING, 1): [reply(1, station.CMD_ENTER_PAIRING, bytes([0, entered]))],
-                (station.CMD_STOP_PAIRING, 1): [reply(1, station.CMD_STOP_PAIRING, bytes([0, 1]))],
+                (station.CMD_STOP_PAIRING, 0): [reply(1, station.CMD_STOP_PAIRING, bytes([0, 1]))] * 2,
             }
         )
         real_send = fake.send
@@ -238,7 +240,7 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(out["connected"]["address"], "06:05:04:03:02:01")
         self.assertTrue(out["stopped"])
         commands = [f[:4].hex() for f in fake.sent if f[2] != station.CMD_ACK]
-        self.assertEqual(commands, ["aa010201", "aa010801"])
+        self.assertEqual(commands, ["aa010800", "aa010201", "aa010800"])
 
     def test_pair_stops_after_the_time_without_a_controller(self):
         fake = self.fake(1, [connect(2)])
@@ -294,7 +296,7 @@ class DriverSocketTests(unittest.TestCase):
     def test_requests_and_waits(self):
         parser = station._parser()  # noqa: SLF001  # the tool's own command line
         cases = {
-            ("pair", "left"): ("pair left 60", 65.0),
+            ("pair", "left"): ("pair left 180", 185.0),  # PICO OS's 180 s unless told
             ("pair", "right", "--seconds", "90"): ("pair right 90", 95.0),
             ("unpair", "left"): ("unpair left", station.CONTROL_ANSWER_S),
             ("status",): ("status", station.CONTROL_ANSWER_S),
