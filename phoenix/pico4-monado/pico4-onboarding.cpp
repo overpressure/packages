@@ -421,10 +421,12 @@ draw_controllers(cairo_t *c, const Frame &f, const State &s, const Texts &t)
 	if (one) {
 		footer(c, f);
 		const double y = footer_y(f), mid = y + kButtonH / 2;
-		icon(c, kController, kSide, mid - 14, 28, kMuted);
-		line_mid(c, t.our(s.left ? "pair_can_point_left" : "pair_can_point_right"), kSide + 40, mid, 520, kSmall, false, kMuted);
 		const std::string label = t.our("continue_one");
 		const double bw = text_width(c, label, kButtonText, true) + 28 + 12 + 64;
+		icon(c, kController, kSide, mid - 14, 28, kMuted);
+		// The line takes the footer up to the button.
+		line_mid(c, t.our(s.left ? "pair_can_point_left" : "pair_can_point_right"), kSide + 40, mid,
+		         f.w - kSide - bw - 24 - (kSide + 40), kSmall, false, kMuted);
 		button(c, f, kNext, f.w - kSide - bw, y, bw, label, kGhost, kIcons, kRight);
 	}
 }
