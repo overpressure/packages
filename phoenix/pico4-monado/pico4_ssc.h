@@ -65,19 +65,29 @@ pico4_ssc_close(struct pico4_ssc **ssc_ptr);
 int
 pico4_ssc_find(struct pico4_ssc *ssc, const char *data_type, struct pico4_ssc_suid *out_suid, int timeout_ms);
 
-//! Request continuous reports at @p rate_hz; the DSP picks the next supported rate.
+/*!
+ * Request continuous reports at @p rate_hz; the DSP picks the next supported rate. Delivered
+ * without waking the applications processor, as PICO OS requests its streaming sensors: while
+ * it sleeps they do not fill the buffer that holds the wake-up events (the wear sensor's).
+ */
 int
 pico4_ssc_enable(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid, float rate_hz);
 
 /*!
  * Enable an on-change sensor (proximity) with an empty request, as PICO OS does (msg 514); a
- * standard request (pico4_ssc_enable) crashed the SLPI for the proximity sensor.
+ * standard request (pico4_ssc_enable) crashed the SLPI for the proximity sensor. Its events
+ * are wake-up events, as PICO OS uses the wake-up proximity sensor.
  */
 int
 pico4_ssc_enable_on_change(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid);
 
+//! Stop a sensor enabled with pico4_ssc_enable.
 int
 pico4_ssc_disable(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid);
+
+//! Stop a sensor enabled with pico4_ssc_enable_on_change.
+int
+pico4_ssc_disable_on_change(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid);
 
 /*!
  * A new client with @p count sensors found by data type and streaming at @p rate_hz: open,
@@ -156,14 +166,16 @@ pico4_pb_float(struct pico4_pb *pb, uint32_t field, float value);
 void
 pico4_pb_bytes(struct pico4_pb *pb, uint32_t field, const void *data, size_t len);
 
-//! sns_client_request_msg for @p suid / @p msg_id with an optional payload.
+//! sns_client_request_msg for @p suid / @p msg_id with an optional payload, delivered to the
+//! applications processor with or without waking it.
 size_t
 pico4_ssc_encode_request(uint8_t *buf,
                          size_t cap,
                          const struct pico4_ssc_suid *suid,
                          uint32_t msg_id,
                          const uint8_t *payload,
-                         size_t payload_len);
+                         size_t payload_len,
+                         bool wakeup);
 
 //! QMI control request (msg 0x20) carrying @p request; returns the frame length or 0.
 size_t

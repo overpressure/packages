@@ -19,7 +19,7 @@
 # overlays (Overpressure Settings' dashboard tab, the first-run setup).
 pkgname=pico4-monado
 pkgver=25.1.0
-pkgrel=39
+pkgrel=41
 arch=(aarch64)
 url="https://monado.freedesktop.org"
 license=(BSL-1.0)
@@ -77,10 +77,10 @@ sha256sums=(SKIP
             'f4879d63af4881617de66541144ee8f2ea72a59adb6dce11069071c8cb1576b0'
             'c4217e653073a4786518534b976c09d41b7420130efd4f00c26a75a3669de0e6'
             'bc00b36245646fd11fbfc4b2f2c16d986ad1b81d1cbe835ce8f28038d9ca52ea'
-            'c78e346dfeb0581158ecec18bbd43a1649a6d548a115360ad2241c528276644c'
-            '44160658b28ea1bb24c6c2fc9f378fba14ffe6b1ae4ae2e8b9cbbb44c5ce96ac'
-            '5a5317c24d19d91ac502707d6fa8e391d4ba7e1c93875bc8b4f77f14bb84a712'
-            '3d3a356292827bde4644810731386f366e4f2afa029ee36fec9ecc1db4692363'
+            'aeca6cd249617e8078a0daa646c0fa4a34a9dbc3a2468fbf4bd4489b66564c22'
+            '95e61d76603cb61e40f6ce73fb1fff716aa5dc0d8bbd586d849339e4913c2afc'
+            'b486224c9abd96ef8a51cdd86a29b0d5b8d8c6979d47b7a0661dc642f9699832'
+            'd17b762fc6fa73998e9b558dd001992e9271a8fb14bdad15fd6cc8e794079e15'
             'fc1a538bddc3948ae9f618952e8490e88bcf54cc4f0bf79f3a6fe24e0e279695'
             '7062d553e61a22a8a1c257010747395a24fa100b5f6f7f6250981aa5bc8ffb78'
             '3fd32bd8320986f415ba1f049dcd0740f634687dd8e9dbf06c36c4380dd9b8f1'
