@@ -153,6 +153,8 @@ struct pico4_hmd
 	bool has_blemcu, has_temperature, has_proximity;
 	//! The wear sensor: -1 not reported yet, 0 off the head, 1 worn (pico4_hmd_get_presence).
 	int worn;
+	//! The wear sensor was asked again after a sleep: its first answer is logged, changed or not.
+	bool worn_asked;
 	//! The ICM-42688's die temperature, °C, NaN until its first report (PICO OS's tracker uses it).
 	float temperature_c;
 	//! The IMU stream is lost and being reconnected: the head pose is untracked meanwhile.
@@ -510,6 +512,10 @@ handle_sample(struct pico4_hmd *h, const struct pico4_ssc_sample *s)
 		// As PICO OS's sensor HAL: only events of high accuracy (status 3) count; 1 is near.
 		if (h->has_proximity && s->count >= 3 && s->values[2] == 3.0f && suid_equal(&s->suid, &h->proximity_suid)) {
 			int worn = s->values[0] >= 0.5f;
+			if (h->worn_asked) {
+				h->worn_asked = false;
+				P4_INFO(h, "Wear sensor after the sleep: %s (raw %.0f)", worn ? "worn" : "off the head", s->values[1]);
+			}
 			if (__atomic_exchange_n(&h->worn, worn, __ATOMIC_RELAXED) != worn) {
 				P4_INFO(h, "Wear sensor: %s (raw %.0f)", worn ? "worn" : "off the head", s->values[1]);
 				publish_worn(worn);
@@ -737,6 +743,18 @@ imu_thread(void *ptr)
 			calibrate_clock(h);
 			clock_ns = now;
 			P4_INFO(h, "The system slept %.1f s: QTimer offset taken again", (double)(slept - slept_ns) / 1e9);
+			/*
+			 * A change the wear sensor sees while the system sleeps does not reach it here (it
+			 * cannot wake this system as it wakes PICO OS): its stream is started again, and a new
+			 * stream starts with the current state, as at the start.
+			 */
+			if (h->has_proximity) {
+				pico4_ssc_disable_on_change(h->ssc, &h->proximity_suid);
+				h->worn_asked = pico4_ssc_enable_on_change(h->ssc, &h->proximity_suid) >= 0;
+				if (!h->worn_asked) {
+					P4_WARN(h, "The wear sensor could not be asked again after the sleep");
+				}
+			}
 		}
 		slept_ns = slept;
 		bool gone = n == -ECONNRESET, silent = now - last_data_ns > IMU_LOST_NS;
@@ -1352,7 +1370,7 @@ pico4_hmd_destroy(struct xrt_device *xdev)
 			pico4_ssc_disable(h->ssc, &h->temperature_suid);
 		}
 		if (h->has_proximity) {
-			pico4_ssc_disable(h->ssc, &h->proximity_suid);
+			pico4_ssc_disable_on_change(h->ssc, &h->proximity_suid);
 		}
 		pico4_ssc_close(&h->ssc);
 	}

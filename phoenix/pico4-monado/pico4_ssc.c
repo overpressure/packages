@@ -270,16 +270,17 @@ pico4_ssc_encode_request(uint8_t *buf,
                          const struct pico4_ssc_suid *suid,
                          uint32_t msg_id,
                          const uint8_t *payload,
-                         size_t payload_len)
+                         size_t payload_len,
+                         bool wakeup)
 {
 	struct pico4_pb pb = {buf, 0, cap, false};
 	uint8_t susp_buf[8], body_buf[256];
 	struct pico4_pb susp = {susp_buf, 0, sizeof(susp_buf), false};
 	struct pico4_pb body = {body_buf, 0, sizeof(body_buf), false};
 
-	// Applications processor, wakeup delivery.
+	// Applications processor; delivery WAKEUP (0) or NO_WAKEUP (1), as PICO OS picks it per sensor.
 	pico4_pb_varint(&susp, 1, 1);
-	pico4_pb_varint(&susp, 2, 0);
+	pico4_pb_varint(&susp, 2, wakeup ? 0 : 1);
 	if (payload_len > 0) {
 		pico4_pb_bytes(&body, 2, payload, payload_len);
 	}
@@ -697,10 +698,15 @@ pico4_ssc_close(struct pico4_ssc **ssc_ptr)
 }
 
 static int
-send_request(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid, uint32_t msg_id, const uint8_t *payload, size_t len)
+send_request(struct pico4_ssc *ssc,
+             const struct pico4_ssc_suid *suid,
+             uint32_t msg_id,
+             const uint8_t *payload,
+             size_t len,
+             bool wakeup)
 {
 	uint8_t request[512], frame[600];
-	size_t request_len = pico4_ssc_encode_request(request, sizeof(request), suid, msg_id, payload, len);
+	size_t request_len = pico4_ssc_encode_request(request, sizeof(request), suid, msg_id, payload, len, wakeup);
 	ssc->txn = (uint16_t)(ssc->txn + 1) ? (uint16_t)(ssc->txn + 1) : 1;
 	size_t frame_len = pico4_ssc_encode_qmi(frame, sizeof(frame), ssc->txn, request, request_len);
 	if (request_len == 0 || frame_len == 0) {
@@ -723,7 +729,7 @@ pico4_ssc_find(struct pico4_ssc *ssc, const char *data_type, struct pico4_ssc_su
 	if (pb.overflow) {
 		return -EINVAL;
 	}
-	int ret = send_request(ssc, &suid_lookup, MSG_SUID_REQ, pb.data, pb.len);
+	int ret = send_request(ssc, &suid_lookup, MSG_SUID_REQ, pb.data, pb.len, true);
 	if (ret < 0) {
 		return ret;
 	}
@@ -754,19 +760,25 @@ pico4_ssc_enable(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid, float
 	uint8_t payload[8];
 	struct pico4_pb pb = {payload, 0, sizeof(payload), false};
 	pico4_pb_float(&pb, 1, rate_hz);
-	return send_request(ssc, suid, MSG_CONFIG, pb.data, pb.len);
+	return send_request(ssc, suid, MSG_CONFIG, pb.data, pb.len, false);
 }
 
 int
 pico4_ssc_enable_on_change(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid)
 {
-	return send_request(ssc, suid, MSG_ON_CHANGE_CONFIG, NULL, 0);
+	return send_request(ssc, suid, MSG_ON_CHANGE_CONFIG, NULL, 0, true);
 }
 
 int
 pico4_ssc_disable(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid)
 {
-	return send_request(ssc, suid, MSG_DISABLE, NULL, 0);
+	return send_request(ssc, suid, MSG_DISABLE, NULL, 0, false);
+}
+
+int
+pico4_ssc_disable_on_change(struct pico4_ssc *ssc, const struct pico4_ssc_suid *suid)
+{
+	return send_request(ssc, suid, MSG_DISABLE, NULL, 0, true);
 }
 
 int

@@ -248,23 +248,32 @@ main(void)
 	// Requests: byte-identical to the hardware-verified Python client.
 	struct pico4_pb pb = {payload, 0, sizeof(payload), false};
 	pico4_pb_float(&pb, 1, 1000.0f);
-	n = pico4_ssc_encode_request(buf, sizeof(buf), &accel, 513, pb.data, pb.len);
+	n = pico4_ssc_encode_request(buf, sizeof(buf), &accel, 513, pb.data, pb.len, true);
 	EXPECT(same(buf, n, golden_enable_request, sizeof(golden_enable_request)));
 	size_t f = pico4_ssc_encode_qmi(frame, sizeof(frame), 7, buf, n);
 	EXPECT(same(frame, f, golden_enable_qmi, sizeof(golden_enable_qmi)));
 
-	n = pico4_ssc_encode_request(buf, sizeof(buf), &accel, 10, NULL, 0);
+	n = pico4_ssc_encode_request(buf, sizeof(buf), &accel, 10, NULL, 0, true);
 	EXPECT(same(buf, n, golden_disable_request, sizeof(golden_disable_request)));
+
+	// Without waking: only the delivery type in susp_config differs (field 2: 0 -> 1).
+	pb = (struct pico4_pb){payload, 0, sizeof(payload), false};
+	pico4_pb_float(&pb, 1, 1000.0f);
+	n = pico4_ssc_encode_request(buf, sizeof(buf), &accel, 513, pb.data, pb.len, false);
+	uint8_t no_wakeup[sizeof(golden_enable_request)];
+	memcpy(no_wakeup, golden_enable_request, sizeof(no_wakeup));
+	no_wakeup[30] = 0x01;
+	EXPECT(same(buf, n, no_wakeup, sizeof(no_wakeup)));
 
 	pb = (struct pico4_pb){payload, 0, sizeof(payload), false};
 	pico4_pb_bytes(&pb, 1, "gyro", 4);
 	pico4_pb_varint(&pb, 2, 0);
 	pico4_pb_varint(&pb, 3, 0);
-	n = pico4_ssc_encode_request(buf, sizeof(buf), &lookup, 512, pb.data, pb.len);
+	n = pico4_ssc_encode_request(buf, sizeof(buf), &lookup, 512, pb.data, pb.len, true);
 	EXPECT(same(buf, n, golden_suid_request, sizeof(golden_suid_request)));
 
 	// Buffers that are too small are reported, not overrun.
-	EXPECT(pico4_ssc_encode_request(buf, 8, &accel, 513, payload, 5) == 0);
+	EXPECT(pico4_ssc_encode_request(buf, 8, &accel, 513, payload, 5, true) == 0);
 	EXPECT(pico4_ssc_encode_qmi(frame, 10, 7, buf, 40) == 0);
 
 	// Sensor events: unpacked and packed floats; the config event is skipped.
