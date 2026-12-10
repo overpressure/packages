@@ -1,0 +1,149 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Unlicense
+"""Sends the speakers' SAMI chain the playback volume, as PICO OS's volume listener does.
+
+The speakers play through PICO's SAMI effect chain on the DSP (pico4-audiocal), whose loudness EQ
+follows the playback volume: PICO OS's volume listener sends it through the HAL whenever the volume of
+a stream playing on the speakers changes. Here the kernel's control "SAMI Volume" takes it (the q6
+calibration driver sends it to the speakers' open path), and this follows PipeWire (pw-dump --monitor):
+each running stream into the speakers' sink counts with its loudest channel times the sink's volume, the
+streams combined as the root of their sum of squares, capped at 1, then in dB as PICO OS's HAL computes
+it. While nothing plays nothing is sent.
+
+    samivolume [--once]
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import signal
+import subprocess
+import sys
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+CONTROL = "SAMI Volume"
+#: The sound card's sink: the speakers (51-pico4-sound-card.conf names its nodes the same way).
+SINK_PREFIX = "alsa_output.platform-sound."
+NODE = "PipeWire:Interface:Node"
+LINK = "PipeWire:Interface:Link"
+#: The range PICO OS's HAL clamps the volume to, in dB.
+FLOOR_DB = -96
+CEILING_DB = 0
+
+
+def gain_db(volume: float) -> int:
+    """Return the volume in dB as PICO OS's HAL sends it: 20·log10(v·65535) - 96, truncated, clamped."""
+    if volume <= 0:
+        return FLOOR_DB
+    return max(FLOOR_DB, min(CEILING_DB, int(20 * math.log10(volume * 65535)) - 96))
+
+
+def props(node: dict[str, Any]) -> dict[str, Any]:
+    """Return a node's current volume parameters (Props), empty when it has none."""
+    found = (node.get("info") or {}).get("params", {}).get("Props") or [{}]
+    return found[0] if isinstance(found[0], dict) else {}
+
+
+def level(node: dict[str, Any]) -> float:
+    """Return a node's linear volume: its loudest channel times its master volume, 0 when muted."""
+    p = props(node)
+    if p.get("mute"):
+        return 0.0
+    channels = p.get("channelVolumes") or [1.0]
+    return float(p.get("volume", 1.0)) * max(float(c) for c in channels)
+
+
+def speaker_volume(objects: dict[int, dict[str, Any]]) -> float | None:
+    """Return the speakers' volume as PICO OS's listener combines it, None while nothing plays on them."""
+    nodes = {i: o for i, o in objects.items() if o.get("type") == NODE}
+    sinks = {
+        i
+        for i, o in nodes.items()
+        if (o.get("info") or {}).get("props", {}).get("media.class") == "Audio/Sink"
+        and str(o["info"]["props"].get("node.name", "")).startswith(SINK_PREFIX)
+    }
+    squares, playing = 0.0, False
+    for link in (o for o in objects.values() if o.get("type") == LINK):
+        info = link.get("info") or {}
+        sink, stream = info.get("input-node-id"), nodes.get(info.get("output-node-id"))
+        if sink not in sinks or stream is None or (stream.get("info") or {}).get("state") != "running":
+            continue
+        playing = True
+        squares += (level(stream) * level(nodes[sink])) ** 2
+    return min(1.0, math.sqrt(squares)) if playing else None
+
+
+def updates(lines: Iterator[str]) -> Iterator[list[dict[str, Any]]]:
+    """Yield each batch pw-dump --monitor writes: a JSON array of objects, a removed one without info."""
+    decoder, buffer = json.JSONDecoder(), ""
+    for line in lines:
+        buffer += line
+        while buffer.strip():
+            try:
+                batch, end = decoder.raw_decode(buffer.lstrip())
+            except json.JSONDecodeError:
+                break  # the batch goes on in the next lines
+            buffer = buffer.lstrip()[end:]
+            yield batch if isinstance(batch, list) else [batch]
+
+
+def merge(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Return @p old with @p new's keys: nested objects merged, everything else replaced."""
+    out = dict(old)
+    for key, value in new.items():
+        out[key] = merge(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def apply(objects: dict[int, dict[str, Any]], batch: list[dict[str, Any]]) -> None:
+    """Merge a batch into the objects: a removed object (info null) goes, a changed one takes what changed."""
+    for obj in batch:
+        if "id" not in obj:
+            continue
+        if obj.get("info") is None and obj.get("type") is None:
+            objects.pop(obj["id"], None)
+        else:
+            objects[obj["id"]] = merge(objects.get(obj["id"], {}), obj)
+
+
+def card(objects: dict[int, dict[str, Any]]) -> str:
+    """Return the speakers' ALSA card, as its sink names it (0 before one is known)."""
+    for o in objects.values():
+        p = (o.get("info") or {}).get("props", {})
+        if str(p.get("node.name", "")).startswith(SINK_PREFIX) and "api.alsa.card" in p:
+            return str(p["api.alsa.card"])
+    return "0"
+
+
+def send(card_id: str, gain: int) -> bool:
+    """Set the kernel's control; whether amixer managed."""
+    argv = ["amixer", "-q", "-c", card_id, "cset", f"name={CONTROL}", "--", str(gain)]
+    return subprocess.run(argv, check=False).returncode == 0  # noqa: S603  # fixed argv, no shell
+
+
+def main(argv: Sequence[str]) -> int:
+    """Follow PipeWire until SIGTERM, or send the volume once with --once."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    command = ["pw-dump", "--no-colors"] if "--once" in argv else ["pw-dump", "--monitor", "--no-colors"]
+    objects: dict[int, dict[str, Any]] = {}
+    sent = None
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as dump:  # noqa: S603  # fixed argv
+        assert dump.stdout is not None  # noqa: S101  # stdout=PIPE
+        for batch in updates(iter(dump.stdout.readline, "")):
+            apply(objects, batch)
+            volume = speaker_volume(objects)
+            if volume is None:
+                continue
+            gain = gain_db(volume)
+            if gain != sent and send(card(objects), gain):
+                print(f"samivolume: {volume:.3f} -> {gain} dB", flush=True)
+                sent = gain
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

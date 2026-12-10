@@ -1,12 +1,12 @@
-# The PICO 4's sound as on PICO OS: the audio DSP and its audio process's file server, the LPASS macros,
-# the sound card's UCM routes, PipeWire's and WirePlumber's settings for it, the calibration tool
-# (pico4-audiocal, which exports PICO OS's calibration at boot, the speakers through its SAMI chain) and
-# the microphone muted while the headset is off the head. The preset enables the audio target; the tests
-# run in the build.
+# The PICO 4's sound as on PICO OS: the audio DSP and its audio process's file server, the LPASS macros, the
+# sound card's UCM routes, PipeWire's and WirePlumber's settings for it, the calibration tool (pico4-audiocal,
+# which exports PICO OS's calibration at boot, the speakers through its SAMI chain), the chain's volume feed
+# (samivolume) and the microphone muted while the headset is off the head. The preset enables the audio target;
+# the tests run in the build.
 pkgname=pico4-audio
-pkgver=2026.12.4
+pkgver=2026.12.10
 pkgrel=1
-pkgdesc="PICO 4 audio: the ADSP, its audio process, the sound card's routes and calibration, the microphone mute"
+pkgdesc="PICO 4 audio: the ADSP, its audio process, the sound card's routes and calibration, the speakers' volume feed, the microphone mute"
 arch=(any)
 url="https://github.com/overpressure/phoenix/tree/main/docs"
 license=(Unlicense)
@@ -22,13 +22,16 @@ source=(51-pico4-quantum.conf
         pico4-lpass-macros.service
         pico4-micmute.service
         51-pico4-micmute.conf
+        pico4-samivolume.service
+        51-pico4-samivolume.conf
         audiopd
         lpass-macros
         micmute
+        samivolume
         PICO4-HiFi.conf
         PICO4.conf
         50-pico4-audio.preset
-        test_audiocal.py test_micmute.py)
+        test_audiocal.py test_micmute.py test_samivolume.py)
 sha256sums=('5789e02ea04b1a1100faabd0805891703a8916d00be1ff90f428c16db831308f'
             'f1e3ca483f05861a826224860af29c377c099d85ed063cd942b9f868a771a5e9'
             '2b4a8347960f6d5713795c8faaaeae78838a4217e7f2e590b0d257cf3f1ce8b9'
@@ -38,17 +41,21 @@ sha256sums=('5789e02ea04b1a1100faabd0805891703a8916d00be1ff90f428c16db831308f'
             'cfa7f18b06308ac57b238eb9b1bb2727cb1b9b69cc062c26d0d06b5639e60005'
             '83476604f0c904084a31c48a3cc33ed142e6c863b15840702c73df09aadca9ef'
             'be43bd33a1894ca7ebbcf7df93b192a257bea6a0c0796a910e6c18fed9d00981'
+            'd1bdd1f7110865d5838bed478426e0b9827f9a48b0098fc86546687b526cb3bd'
+            'e1b56e4e202454c6eacf0372a5c2449a0b89c7fcd35fd134226cb80e5e31b455'
             '05f94a62e9d158f983223e5f2a31f65b8ce35ab9765be51a7abe5297e1120009'
             '7904d91ba2b47689fe8e4efebc26e1660d92651b713ebf3afd9af8ec59cdb786'
             'b82c97f8f1db6f17424613b57ccf36b235a03baec2c07ff2f467376cf70dcae9'
+            '580b1840d9f7d7adda42baf071f3a7eb8c42971185de4831f8116f383ae3d924'
             '6e73ec6b6f791a857336992b81c95eaafdc8b221f64eb3f8e090c6bd2bb39c3f'
             'e6cce0d239fc1389d007aecb5a00d121076deb72963a79149edf05a009c9c38f'
             '939fd8440eaede54fdbd64642493befc72d6d64cd500834912f2a56aec116b2f'
             'af547eeb877d2d837285cb6bbd6c7aa2f0d5f1c27b6c924ddd3e619a68607150'
-            '179f021b124a78032d57233419710aafd98bbc313e36a2e57599c51be0f05766')
+            '179f021b124a78032d57233419710aafd98bbc313e36a2e57599c51be0f05766'
+            'ac5130a3a12cc2a2d3ecff87ae69c94f0891630d26e91f4424309a17d119096a')
 
 build() {
-  python3 -B -m unittest test_audiocal test_micmute
+  python3 -B -m unittest test_audiocal test_micmute test_samivolume
 }
 
 package() {
@@ -64,6 +71,9 @@ package() {
   install -Dm755 audiopd "$pkgdir/usr/libexec/pico4/audiopd"
   install -Dm755 lpass-macros "$pkgdir/usr/libexec/pico4/lpass-macros"
   install -Dm755 micmute "$pkgdir/usr/libexec/pico4/micmute"
+  install -Dm644 pico4-samivolume.service "$pkgdir/usr/lib/systemd/user/pico4-samivolume.service"
+  install -Dm644 51-pico4-samivolume.conf "$pkgdir/usr/lib/systemd/user/pipewire.service.d/51-pico4-samivolume.conf"
+  install -Dm755 samivolume "$pkgdir/usr/libexec/pico4/samivolume"
   install -Dm644 PICO4-HiFi.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/PICO4-HiFi.conf"
   install -Dm644 PICO4.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/PICO4.conf"
   install -Dm644 50-pico4-audio.preset -t "$pkgdir/usr/lib/systemd/system-preset"
