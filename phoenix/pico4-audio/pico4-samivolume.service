@@ -1,0 +1,11 @@
+# The speakers' SAMI chain follows the playback volume, as PICO OS's volume listener feeds it
+# (samivolume). With PipeWire, which the volume comes from.
+[Unit]
+Description=The PICO 4 speakers' effect chain follows the volume
+BindsTo=pipewire.service
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=/usr/libexec/pico4/samivolume
+Restart=on-failure
+RestartSec=2
