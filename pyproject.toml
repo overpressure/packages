@@ -10,6 +10,7 @@ target-version = "py39"
 extend-include = [
     "common/overpressure-base/usb-internet",
     "phoenix/pico4-audio/micmute",
+    "phoenix/pico4-audio/samivolume",
     "phoenix/pico4-audio/pico4-audiocal",
     "phoenix/pico4-base/bt-address",
     "phoenix/pico4-checks/msm-frame-stats",
@@ -82,6 +83,7 @@ include = [
     "phoenix",
     "common/overpressure-base/usb-internet",
     "phoenix/pico4-audio/micmute",
+    "phoenix/pico4-audio/samivolume",
     "phoenix/pico4-audio/pico4-audiocal",
     "phoenix/pico4-base/bt-address",
     "phoenix/pico4-checks/msm-frame-stats",

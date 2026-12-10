@@ -57,6 +57,7 @@ class SamiVolumeTests(unittest.TestCase):
                 node(MUSIC, "music", "Stream/Output/Audio", volumes=(0.6, 0.6)),
                 node(PAUSED, "paused", "Stream/Output/Audio", state="idle"),
                 link(60, GAME, SINK),
+                link(64, GAME, SINK),  # its second channel
                 link(61, MUSIC, SINK),
                 link(62, PAUSED, SINK),
                 link(63, GAME, OTHER_SINK),

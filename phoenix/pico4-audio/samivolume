@@ -66,15 +66,16 @@ def speaker_volume(objects: dict[int, dict[str, Any]]) -> float | None:
         if (o.get("info") or {}).get("props", {}).get("media.class") == "Audio/Sink"
         and str(o["info"]["props"].get("node.name", "")).startswith(SINK_PREFIX)
     }
-    squares, playing = 0.0, False
+    # one link per channel: each stream counts once for each sink it plays into
+    pairs: set[tuple[int, int]] = set()
     for link in (o for o in objects.values() if o.get("type") == LINK):
         info = link.get("info") or {}
-        sink, stream = info.get("input-node-id"), nodes.get(info.get("output-node-id"))
-        if sink not in sinks or stream is None or (stream.get("info") or {}).get("state") != "running":
-            continue
-        playing = True
-        squares += (level(stream) * level(nodes[sink])) ** 2
-    return min(1.0, math.sqrt(squares)) if playing else None
+        sink, stream = info.get("input-node-id"), info.get("output-node-id")
+        if sink in sinks and stream in nodes and (nodes[stream].get("info") or {}).get("state") == "running":
+            pairs.add((stream, sink))
+    if not pairs:
+        return None
+    return min(1.0, math.sqrt(sum((level(nodes[s]) * level(nodes[k])) ** 2 for s, k in pairs)))
 
 
 def updates(lines: Iterator[str]) -> Iterator[list[dict[str, Any]]]:
