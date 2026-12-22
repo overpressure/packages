@@ -1,27 +1,35 @@
 # Steam Link's client (SteamVR's vrlink) with the PICO 4's controllers.
 # vrlink is the Steam Frame's client and sends input only for the Frame's controllers: this library,
 # preloaded into vrlink by its launcher, has it pack ours as the Frame's and tell the PC they are
-# PICO 4 controllers, in the input layout and at the pose the PC's driver reads for those.
+# PICO 4 controllers, in the input layout and at the pose the PC's driver reads for those. It also
+# keeps vrlink from locking up when it flushes the video decoder.
 pkgname=pico4-vrlink
-pkgver=2026.11.22
+pkgver=2026.12.22
 pkgrel=1
 arch=(aarch64)
 url="https://github.com/ValveSoftware/openvr"
 license=(BSL-1.0)
 depends=(glibc)
-source=(pico4-vrlink-compat.c test_pico4_vrlink_compat.c)
+source=(pico4-vrlink-compat.c pico4-vrlink-decoder.c test_pico4_vrlink_compat.c test_pico4_vrlink_decoder.c)
 sha256sums=('eb7e4000ed51190b400d508a0967e52489acaf014507ed7290d209e9a998e10a'
-            '5b7feb2a4ce4be5d47ff943efb433747fb7f3e172937939a80206abdb94099b8')
+            '2ba1ed0b10cf42e6930dc97e3080e5abd3e6c169c6e293822ea24d03b0bb0f72'
+            '5b7feb2a4ce4be5d47ff943efb433747fb7f3e172937939a80206abdb94099b8'
+            'b62664bdeddb9970e3f2c15f7a6e7527f299cbdc1d5ef7726b537b4c5761b247')
 
 build() {
   ${CC:-cc} $CFLAGS -std=c11 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden $LDFLAGS \
-    -o libpico4-vrlink-compat.so pico4-vrlink-compat.c -ldl
-  # The test runs here because build/packages.sh uses --nocheck: the layer in front of a fake
-  # OpenVR, as vrlink loads it.
+    -o libpico4-vrlink-compat.so pico4-vrlink-compat.c pico4-vrlink-decoder.c -ldl
+  # The tests run here because build/packages.sh uses --nocheck: the layer in front of a fake
+  # OpenVR and of a fake decoder, as vrlink loads it.
   ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fPIC -shared -DFAKE_OPENVR -o libfakeopenvr.so test_pico4_vrlink_compat.c
   ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o test_pico4_vrlink_compat test_pico4_vrlink_compat.c \
     -Wl,--no-as-needed -L. -lpico4-vrlink-compat -lfakeopenvr -lm -Wl,-rpath,"$PWD"
   ./test_pico4_vrlink_compat
+  ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fPIC -shared -DFAKE_DECODER -o libfakedecoder.so \
+    test_pico4_vrlink_decoder.c -lpthread
+  ${CC:-cc} -std=c11 -Wall -Wextra -Werror -o test_pico4_vrlink_decoder test_pico4_vrlink_decoder.c \
+    -Wl,--no-as-needed -L. -lpico4-vrlink-compat -lfakedecoder -lpthread -Wl,-rpath,"$PWD"
+  ./test_pico4_vrlink_decoder
 }
 
 package() {
